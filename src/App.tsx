@@ -1904,6 +1904,28 @@ export default function App() {
                   </div>
                   <ChevronRight className="w-5 h-5 opacity-70" />
                 </button>
+
+                {/* 6. Acompanhamento de Treino */}
+                <a
+                  href="https://acompanhamento-de-treino.vercel.app"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setMenuDrawerOpen(false)}
+                  className="w-full flex items-center justify-between p-4 rounded-2xl text-left transition-all border-2 active:scale-98 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold border-slate-200/80 dark:border-slate-800"
+                >
+                  <div className="flex items-center gap-3.5">
+                    <div className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600">
+                      <Calendar className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="text-base font-extrabold">Acompanhamento de Treino</div>
+                      <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                        Calendário, presença, avaliação do treino e artilharia
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-5 h-5 opacity-70" />
+                </a>
               </div>
             </div>
 
