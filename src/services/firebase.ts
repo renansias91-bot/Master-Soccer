@@ -19,6 +19,7 @@ import {
 } from 'firebase/firestore';
 
 import { getAuth, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { getStorage, ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { Atleta, AvaliacaoJogo, ItemCompeticaoTaxa, RegistroFinanceiroAtleta, JogoAgenda, TesteFisicoAtleta, CandidatoPeneira, PosicaoPeneira } from '../types';
 import { normalizarCompeticao, normalizarRegistroFinanceiro } from './storage';
@@ -77,6 +78,19 @@ try {
 }
 
 export const db = firestoreInstance;
+export const storage = getStorage(app);
+
+function dataUrlParaBlob(dataUrl: string): Blob {
+  const [header, base64] = dataUrl.split(',');
+  const mimeMatch = header?.match(/data:([^;]+)/);
+  const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+  const binStr = atob(base64 || '');
+  const bytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i++) {
+    bytes[i] = binStr.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
   const errInfo: FirestoreErrorInfo = {
@@ -183,9 +197,41 @@ export interface AvaliacaoFirestoreDoc {
 }
 
 export const firebaseService = {
+  // Upload de foto do atleta (800x800 JPEG 70%) para o Firebase Storage na pasta /fotos-atletas/
+  async uploadFotoAtleta(arquivoOuDataUrl: Blob | string, nomeAtleta?: string): Promise<string> {
+    const blob =
+      typeof arquivoOuDataUrl === 'string' ? dataUrlParaBlob(arquivoOuDataUrl) : arquivoOuDataUrl;
+
+    const slug =
+      (nomeAtleta || 'atleta')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, '')
+        .slice(0, 32) || 'atleta';
+
+    const idUnico = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const caminho = `fotos-atletas/${idUnico}-${slug}.jpg`;
+    const storageRef = ref(storage, caminho);
+
+    await uploadBytes(storageRef, blob, {
+      contentType: 'image/jpeg',
+      cacheControl: 'public,max-age=31536000',
+    });
+
+    return await getDownloadURL(storageRef);
+  },
+
   // Cadastrar novo atleta no Firestore com addDoc na coleção 'athletes'
   async cadastrarAtleta(atletaData: Omit<Atleta, 'id'> | Atleta): Promise<string> {
     const path = 'athletes';
+
+    let fotoUrlFinal = (atletaData.fotoUrl || '').trim();
+    if (fotoUrlFinal.startsWith('data:image/')) {
+      fotoUrlFinal = await this.uploadFotoAtleta(fotoUrlFinal, atletaData.nome);
+    }
+
     const rawData = {
       nome: (atletaData.nome || '').trim(),
       ...(atletaData.nomeCompleto && atletaData.nomeCompleto.trim()
@@ -218,7 +264,7 @@ export const firebaseService = {
       ...(atletaData.numeroCamisa && !isNaN(Number(atletaData.numeroCamisa))
         ? { numeroCamisa: Number(atletaData.numeroCamisa) }
         : {}),
-      ...(atletaData.fotoUrl && atletaData.fotoUrl.trim() ? { fotoUrl: atletaData.fotoUrl.trim() } : {}),
+      ...(fotoUrlFinal ? { fotoUrl: fotoUrlFinal } : {}),
       docAtestadoOk: Boolean(atletaData.docAtestadoOk),
       docRgAutenticadaOk: Boolean(atletaData.docRgAutenticadaOk),
       criadoEm: new Date().toISOString(),
@@ -239,6 +285,11 @@ export const firebaseService = {
   async atualizarAtleta(id: string, atletaData: Partial<Atleta>): Promise<void> {
     const path = `athletes/${id}`;
     const { id: _, ...rest } = atletaData;
+
+    if (typeof rest.fotoUrl === 'string' && rest.fotoUrl.trim().startsWith('data:image/')) {
+      rest.fotoUrl = await this.uploadFotoAtleta(rest.fotoUrl.trim(), rest.nome);
+    }
+
     const rawData = {
       ...rest,
       atualizadoEm: new Date().toISOString(),

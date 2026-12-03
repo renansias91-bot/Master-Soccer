@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { AlertCircle, Camera, Check, Image as ImageIcon, Trash2 } from 'lucide-react';
 import { Atleta, PernaDominante, PosicaoAtleta } from '../types';
 import { CATEGORIAS_PADRAO } from '../services/storage';
+import { firebaseService } from '../services/firebase';
 import { AjustarFotoModal } from './AjustarFotoModal';
 
 export interface PosicaoOption {
@@ -166,12 +167,14 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
   const [dataNascimento, setDataNascimento] = useState('');
   const [nomeResponsavel, setNomeResponsavel] = useState('');
   const [telefoneResponsavel, setTelefoneResponsavel] = useState('');
-  const [fotoUrl, setFotoUrl] = useState('');
+  const [fotoPreviewUrl, setFotoPreviewUrl] = useState('');
+  const [fotoBlob, setFotoBlob] = useState<Blob | null>(null);
   const [arquivoFotoAjustar, setArquivoFotoAjustar] = useState<File | null>(null);
 
   const [erro, setErro] = useState<string | null>(null);
   const [erroCpf, setErroCpf] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
+  const [enviandoFoto, setEnviandoFoto] = useState(false);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galeriaInputRef = useRef<HTMLInputElement | null>(null);
@@ -190,7 +193,8 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
     setDataNascimento('');
     setNomeResponsavel('');
     setTelefoneResponsavel('');
-    setFotoUrl('');
+    setFotoPreviewUrl('');
+    setFotoBlob(null);
     setArquivoFotoAjustar(null);
     setErro(null);
     setErroCpf(null);
@@ -243,34 +247,54 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
     const rgTrim = rg.trim();
     const cpfTrim = cpf.trim();
 
-    const novoAtleta: Atleta = {
-      id: '',
-      nome: nomeTrim,
-      nomeCompleto: nomeTrim,
-      apelido: apelido.trim() || undefined,
-      rg: rgTrim || undefined,
-      cpf: cpfTrim,
-      documento: rgTrim || cpfTrim,
-      categoria,
-      posicao,
-      pernaDominante,
-      altura: normalizarAlturaCm(altura),
-      peso: normalizarPesoKg(peso),
-      dataNascimento: dataNascimento || '',
-      nomeResponsavel: nomeResponsavel.trim(),
-      telefoneResponsavel: telefoneResponsavel.trim() || undefined,
-      fotoUrl: fotoUrl || undefined,
-      status: 'Ativo',
-      dataCadastro: new Date().toISOString().split('T')[0],
-    };
-
     setSalvando(true);
     try {
+      let fotoLinkStorage: string | undefined;
+      if (fotoBlob || fotoPreviewUrl) {
+        setEnviandoFoto(true);
+        try {
+          fotoLinkStorage = await firebaseService.uploadFotoAtleta(
+            fotoBlob || fotoPreviewUrl,
+            nomeTrim
+          );
+        } catch (errFoto: any) {
+          throw new Error(
+            errFoto?.message
+              ? `Não foi possível enviar a foto para o Storage: ${errFoto.message}`
+              : 'Não foi possível enviar a foto para o Storage. Tente novamente.'
+          );
+        } finally {
+          setEnviandoFoto(false);
+        }
+      }
+
+      const novoAtleta: Atleta = {
+        id: '',
+        nome: nomeTrim,
+        nomeCompleto: nomeTrim,
+        apelido: apelido.trim() || undefined,
+        rg: rgTrim || undefined,
+        cpf: cpfTrim,
+        documento: rgTrim || cpfTrim,
+        categoria,
+        posicao,
+        pernaDominante,
+        altura: normalizarAlturaCm(altura),
+        peso: normalizarPesoKg(peso),
+        dataNascimento: dataNascimento || '',
+        nomeResponsavel: nomeResponsavel.trim(),
+        telefoneResponsavel: telefoneResponsavel.trim() || undefined,
+        fotoUrl: fotoLinkStorage || undefined,
+        status: 'Ativo',
+        dataCadastro: new Date().toISOString().split('T')[0],
+      };
+
       await onSalvar(novoAtleta);
       limparFormulario();
     } catch (err: any) {
       setErro(err?.message || 'Não foi possível concluir o cadastro. Tente novamente.');
     } finally {
+      setEnviandoFoto(false);
       setSalvando(false);
     }
   };
@@ -587,20 +611,23 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
           />
 
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
-            {fotoUrl && (
+            {fotoPreviewUrl && (
               <div className="flex items-center gap-4">
                 <img
-                  src={fotoUrl}
+                  src={fotoPreviewUrl}
                   alt="Prévia da foto do atleta"
                   className="w-20 h-20 rounded-full object-cover border-2 border-blue-500 shadow-sm shrink-0 bg-white"
                 />
                 <div className="space-y-1.5 min-w-0">
                   <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                    Foto pronta para salvar
+                    Foto enquadrada pronta para salvar
                   </p>
                   <button
                     type="button"
-                    onClick={() => setFotoUrl('')}
+                    onClick={() => {
+                      setFotoPreviewUrl('');
+                      setFotoBlob(null);
+                    }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 transition cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -617,7 +644,7 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
                 className="min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer flex items-center justify-center gap-2"
               >
                 <Camera className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                <span>{fotoUrl ? 'Tirar Outra Foto' : 'Tirar Foto'}</span>
+                <span>{fotoPreviewUrl ? 'Tirar Outra Foto' : 'Tirar Foto'}</span>
               </button>
 
               <button
@@ -626,7 +653,7 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
                 className="min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer flex items-center justify-center gap-2"
               >
                 <ImageIcon className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                <span>{fotoUrl ? 'Trocar da Galeria' : 'Escolher da Galeria'}</span>
+                <span>{fotoPreviewUrl ? 'Trocar da Galeria' : 'Escolher da Galeria'}</span>
               </button>
             </div>
           </div>
@@ -640,7 +667,11 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
           className="w-full min-h-[50px] px-6 py-3.5 rounded-xl text-sm sm:text-base font-black text-white bg-blue-600 hover:bg-blue-700 active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed shadow-md transition cursor-pointer flex items-center justify-center gap-2"
           style={{ backgroundColor: '#2563eb', color: '#ffffff' }}
         >
-          {ocupado ? 'Salvando cadastro...' : textoBotaoSalvar}
+          {enviandoFoto
+            ? 'Enviando foto...'
+            : ocupado
+            ? 'Salvando cadastro...'
+            : textoBotaoSalvar}
         </button>
       </div>
 
@@ -648,8 +679,9 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
       <AjustarFotoModal
         arquivo={arquivoFotoAjustar}
         onCancelar={() => setArquivoFotoAjustar(null)}
-        onConfirmar={(fotoEnquadrada) => {
-          setFotoUrl(fotoEnquadrada);
+        onConfirmar={(fotoEnquadrada, blob) => {
+          setFotoPreviewUrl(fotoEnquadrada);
+          setFotoBlob(blob || null);
           setArquivoFotoAjustar(null);
         }}
       />

@@ -1,17 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Minus, Move, Plus, X, ZoomIn } from 'lucide-react';
+import { Check, Minus, Move, Plus, RotateCcw, X, ZoomIn } from 'lucide-react';
 
 interface AjustarFotoModalProps {
   arquivo: File | null;
   onCancelar: () => void;
-  onConfirmar: (fotoDataUrl: string) => void;
+  onConfirmar: (fotoDataUrl: string, fotoBlob?: Blob) => void;
   textoConfirmar?: string;
 }
 
 const ZOOM_MIN = 1;
-const ZOOM_MAX = 2.5;
-const CROP_STAGE_SIZE = 280; // Tamanho em px do círculo de recorte
+const ZOOM_MAX = 3;
+const CROP_STAGE_SIZE = 280; // Diâmetro em px do círculo de recorte
 
 function clamp(valor: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, valor));
@@ -31,8 +31,20 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
   const [erroCarga, setErroCarga] = useState<string | null>(null);
 
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
+  const pinchStartRef = useRef<{
+    dist: number;
+    zoom: number;
+    offset: { x: number; y: number };
+  } | null>(null);
+
+  // Mantém estado sempre atualizado para gestos rápidos de pinça e arraste sem closure obsoleta
+  const liveStateRef = useRef<{ zoom: number; offset: { x: number; y: number } }>({
+    zoom: 1,
+    offset: { x: 0, y: 0 },
+  });
+  liveStateRef.current = { zoom, offset };
 
   // Carrega Object URL do arquivo selecionado
   useEffect(() => {
@@ -41,6 +53,7 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
       setNatSize(null);
       setZoom(1);
       setOffset({ x: 0, y: 0 });
+      liveStateRef.current = { zoom: 1, offset: { x: 0, y: 0 } };
       setErroCarga(null);
       setProcessando(false);
       return;
@@ -51,6 +64,7 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
     setNatSize(null);
     setZoom(1);
     setOffset({ x: 0, y: 0 });
+    liveStateRef.current = { zoom: 1, offset: { x: 0, y: 0 } };
     setErroCarga(null);
     setProcessando(false);
     pointersRef.current.clear();
@@ -61,9 +75,7 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
     };
   }, [arquivo]);
 
-  if (!arquivo) return null;
-
-  // Cálculo de escala base ("cover" para cobrir todo o círculo em zoom 1x)
+  // Escala base ("cover" para cobrir todo o círculo em zoom 1x)
   const baseScale = natSize
     ? Math.max(CROP_STAGE_SIZE / natSize.width, CROP_STAGE_SIZE / natSize.height)
     : 1;
@@ -87,23 +99,51 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
   };
 
   const aplicarNovoZoom = (proximoZoomBruto: number) => {
+    const atual = liveStateRef.current;
     const novoZoom = Number(clamp(proximoZoomBruto, ZOOM_MIN, ZOOM_MAX).toFixed(3));
-    if (novoZoom === zoom) return;
-    const fator = novoZoom / zoom;
-    const novoOffset = clampOffset(offset.x * fator, offset.y * fator, novoZoom);
+    if (novoZoom === atual.zoom) return;
+    const fator = novoZoom / atual.zoom;
+    const novoOffset = clampOffset(atual.offset.x * fator, atual.offset.y * fator, novoZoom);
+    liveStateRef.current = { zoom: novoZoom, offset: novoOffset };
     setZoom(novoZoom);
     setOffset(novoOffset);
   };
 
+  // Wheel no desktop com { passive: false } para evitar rolagem da página atrás do modal
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || !arquivo) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!natSize) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.12 : -0.12;
+      aplicarNovoZoom(liveStateRef.current.zoom + delta);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+    };
+  });
+
+  if (!arquivo) return null;
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!natSize) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Alguns navegadores móveis ignoram capture em multi-toque
+    }
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (pointersRef.current.size === 2) {
       const pts = Array.from(pointersRef.current.values()) as Array<{ x: number; y: number }>;
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-      pinchStartRef.current = { dist: Math.max(1, dist), zoom };
+      pinchStartRef.current = {
+        dist: Math.max(1, dist),
+        zoom: liveStateRef.current.zoom,
+        offset: { ...liveStateRef.current.offset },
+      };
     } else {
       pinchStartRef.current = null;
     }
@@ -119,19 +159,29 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
     if (pointersRef.current.size === 2 && pinchStartRef.current) {
       const pts = Array.from(pointersRef.current.values()) as Array<{ x: number; y: number }>;
       const distAtual = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-      const novoZoom = clamp(
-        pinchStartRef.current.zoom * (distAtual / pinchStartRef.current.dist),
-        ZOOM_MIN,
-        ZOOM_MAX
+      const novoZoom = Number(
+        clamp(
+          pinchStartRef.current.zoom * (distAtual / pinchStartRef.current.dist),
+          ZOOM_MIN,
+          ZOOM_MAX
+        ).toFixed(3)
       );
-      const fator = novoZoom / zoom;
-      const novoOffset = clampOffset(offset.x * fator, offset.y * fator, novoZoom);
-      setZoom(Number(novoZoom.toFixed(3)));
+      const fator = novoZoom / pinchStartRef.current.zoom;
+      const novoOffset = clampOffset(
+        pinchStartRef.current.offset.x * fator,
+        pinchStartRef.current.offset.y * fator,
+        novoZoom
+      );
+      liveStateRef.current = { zoom: novoZoom, offset: novoOffset };
+      setZoom(novoZoom);
       setOffset(novoOffset);
     } else if (pointersRef.current.size === 1) {
       const dx = currPt.x - prevPt.x;
       const dy = currPt.y - prevPt.y;
-      setOffset((prev) => clampOffset(prev.x + dx, prev.y + dy, zoom));
+      const atual = liveStateRef.current;
+      const novoOffset = clampOffset(atual.offset.x + dx, atual.offset.y + dy, atual.zoom);
+      liveStateRef.current = { zoom: atual.zoom, offset: novoOffset };
+      setOffset(novoOffset);
     }
   };
 
@@ -142,26 +192,23 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
     }
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (!natSize) return;
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.1 : -0.1;
-    aplicarNovoZoom(zoom + delta);
-  };
-
   const handleConfirmarRecorte = async () => {
     if (!imgRef.current || !natSize || processando) return;
     setProcessando(true);
 
     try {
       const img = imgRef.current;
-      // Garante tamanho final estilo WhatsApp: no máximo 800x800 JPEG qualidade 70%
-      const tamanhoFonte = Math.round(CROP_STAGE_SIZE / (baseScale * zoom));
+      const atual = liveStateRef.current;
+      const curDispW = baseW * atual.zoom;
+      const curDispH = baseH * atual.zoom;
+
+      // Compactação estilo WhatsApp: no máximo 800x800 JPEG qualidade 70%
+      const tamanhoFonte = Math.round(CROP_STAGE_SIZE / (baseScale * atual.zoom));
       const outSize = clamp(tamanhoFonte, 360, 800);
       const fatorCanvas = outSize / CROP_STAGE_SIZE;
 
-      const dxPreview = (CROP_STAGE_SIZE - dispW) / 2 + offset.x;
-      const dyPreview = (CROP_STAGE_SIZE - dispH) / 2 + offset.y;
+      const dxPreview = (CROP_STAGE_SIZE - curDispW) / 2 + atual.offset.x;
+      const dyPreview = (CROP_STAGE_SIZE - curDispH) / 2 + atual.offset.y;
 
       const canvas = document.createElement('canvas');
       canvas.width = outSize;
@@ -178,12 +225,16 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
         img,
         dxPreview * fatorCanvas,
         dyPreview * fatorCanvas,
-        dispW * fatorCanvas,
-        dispH * fatorCanvas
+        curDispW * fatorCanvas,
+        curDispH * fatorCanvas
       );
 
       const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
-      onConfirmar(dataUrl);
+      const blob = await new Promise<Blob | undefined>((resolve) => {
+        canvas.toBlob((b) => resolve(b || undefined), 'image/jpeg', 0.7);
+      });
+
+      onConfirmar(dataUrl, blob);
     } catch {
       setErroCarga('Não foi possível processar a foto. Tente outra imagem.');
     } finally {
@@ -193,21 +244,21 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-xs animate-in fade-in duration-150"
+      className="fixed inset-0 z-[70] flex items-center justify-center p-2.5 sm:p-4 bg-slate-950/85 backdrop-blur-xs animate-in fade-in duration-150"
       role="dialog"
       aria-modal="true"
       aria-labelledby="titulo-ajustar-foto"
     >
-      <div className="w-full max-w-md bg-slate-900 text-white rounded-3xl border border-slate-700 shadow-2xl overflow-hidden flex flex-col">
+      <div className="w-full max-w-md max-h-[94dvh] bg-slate-900 text-white rounded-3xl border border-slate-700 shadow-2xl overflow-y-auto flex flex-col">
         {/* Topo */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800 shrink-0">
           <div>
             <h3 id="titulo-ajustar-foto" className="text-base font-black text-white">
               Ajustar Foto
             </h3>
             <p className="text-xs text-slate-400 flex items-center gap-1.5 mt-0.5">
               <Move className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-              <span>Arraste para centralizar o rosto e ajuste o zoom</span>
+              <span>Arraste para centralizar o rosto no círculo</span>
             </p>
           </div>
           <button
@@ -221,21 +272,21 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
           </button>
         </div>
 
-        {/* Palco de Recorte Circular estilo WhatsApp */}
-        <div className="p-5 flex flex-col items-center justify-center bg-slate-950 space-y-4">
+        {/* Palco de Recorte Circular estilo WhatsApp / Instagram */}
+        <div className="p-4 sm:p-5 flex flex-col items-center justify-center bg-slate-950 space-y-4">
           {erroCarga ? (
             <div className="w-full p-6 text-center text-sm font-bold text-rose-300 bg-rose-950/40 rounded-2xl border border-rose-800">
               {erroCarga}
             </div>
           ) : (
             <div
+              ref={stageRef}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUpOrCancel}
               onPointerCancel={handlePointerUpOrCancel}
-              onWheel={handleWheel}
               style={{ width: CROP_STAGE_SIZE, height: CROP_STAGE_SIZE }}
-              className="relative rounded-2xl overflow-hidden bg-slate-900 select-none touch-none cursor-grab active:cursor-grabbing"
+              className="relative rounded-2xl overflow-hidden bg-slate-900 select-none touch-none cursor-grab active:cursor-grabbing shrink-0"
             >
               {imageSrc && (
                 <img
@@ -251,6 +302,7 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
                     });
                     setZoom(1);
                     setOffset({ x: 0, y: 0 });
+                    liveStateRef.current = { zoom: 1, offset: { x: 0, y: 0 } };
                   }}
                   onError={() => {
                     setErroCarga('Arquivo de imagem inválido ou corrompido.');
@@ -268,23 +320,36 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
                 />
               )}
 
-              {/* Máscara escura ao redor do círculo estilo WhatsApp */}
+              {/* Máscara escura ao redor do círculo de prévia estilo WhatsApp */}
               <div
-                className="absolute inset-0 rounded-full border-2 border-white/90 pointer-events-none"
-                style={{ boxShadow: '0 0 0 9999px rgba(2, 6, 23, 0.72)' }}
+                className="absolute inset-0 rounded-full border-2 border-white/95 pointer-events-none"
+                style={{ boxShadow: '0 0 0 9999px rgba(2, 6, 23, 0.74)' }}
               />
             </div>
           )}
 
-          {/* Controles de Zoom Livre (1x até 2.5x) com - , Slider e + */}
+          {/* Controles de Zoom (1x até 3x) com -, Slider, + e Recentralizar */}
           {!erroCarga && (
-            <div className="w-full max-w-[300px] space-y-1.5">
+            <div className="w-full max-w-[310px] space-y-1.5">
               <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 px-1">
                 <span className="inline-flex items-center gap-1">
                   <ZoomIn className="w-3.5 h-3.5 text-blue-400" />
-                  Zoom
+                  Zoom ({zoom.toFixed(1).replace('.', ',')}x)
                 </span>
-                <span className="font-mono text-white">{zoom.toFixed(1).replace('.', ',')}x</span>
+                {(zoom > 1 || offset.x !== 0 || offset.y !== 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setZoom(1);
+                      setOffset({ x: 0, y: 0 });
+                      liveStateRef.current = { zoom: 1, offset: { x: 0, y: 0 } };
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-400 hover:text-blue-300 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Centralizar</span>
+                  </button>
+                )}
               </div>
 
               <div className="flex items-center gap-2.5">
@@ -292,7 +357,7 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
                   type="button"
                   disabled={!natSize || zoom <= ZOOM_MIN}
                   onClick={() => aplicarNovoZoom(zoom - 0.15)}
-                  aria-label="Diminuir zoom"
+                  aria-label="Afastar zoom"
                   title="Afastar (-)"
                   className="w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white flex items-center justify-center border border-slate-700 transition cursor-pointer shrink-0"
                 >
@@ -315,7 +380,7 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
                   type="button"
                   disabled={!natSize || zoom >= ZOOM_MAX}
                   onClick={() => aplicarNovoZoom(zoom + 0.15)}
-                  aria-label="Aumentar zoom"
+                  aria-label="Aproximar zoom"
                   title="Aproximar (+)"
                   className="w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white flex items-center justify-center border border-slate-700 transition cursor-pointer shrink-0"
                 >
@@ -327,7 +392,7 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
         </div>
 
         {/* Rodapé com [Cancelar] e [Usar Foto] */}
-        <div className="px-5 py-4 border-t border-slate-800 bg-slate-900 grid grid-cols-2 gap-3">
+        <div className="px-5 py-3.5 border-t border-slate-800 bg-slate-900 grid grid-cols-2 gap-3 shrink-0">
           <button
             type="button"
             disabled={processando}
