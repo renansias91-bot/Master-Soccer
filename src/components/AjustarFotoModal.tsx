@@ -6,6 +6,7 @@ interface AjustarFotoModalProps {
   arquivo: File | null;
   onCancelar: () => void;
   onConfirmar: (fotoDataUrl: string) => void;
+  textoConfirmar?: string;
 }
 
 const ZOOM_MIN = 1;
@@ -20,6 +21,7 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
   arquivo,
   onCancelar,
   onConfirmar,
+  textoConfirmar = 'Usar Foto',
 }) => {
   const [imageSrc, setImageSrc] = useState<string | null>(null);
   const [natSize, setNatSize] = useState<{ width: number; height: number } | null>(null);
@@ -343,7 +345,7 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
             style={{ backgroundColor: '#2563eb', color: '#ffffff' }}
           >
             <Check className="w-4 h-4" />
-            <span>{processando ? 'Aplicando...' : 'Usar Foto'}</span>
+            <span>{processando ? 'Aplicando...' : textoConfirmar}</span>
           </button>
         </div>
       </div>

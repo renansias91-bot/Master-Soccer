@@ -1,6 +1,8 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Users,
+  User,
   UserPlus,
   Search,
   ChevronDown,
@@ -27,6 +29,8 @@ import {
   RefreshCw,
   Link2,
   Copy,
+  Camera,
+  Image as ImageIcon,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
@@ -46,6 +50,7 @@ import { obterIniciaisApelido } from '../utils/apelidoUtils';
 import { formatarDataExibicao } from '../utils/dateUtils';
 import { MasterSoccerEscudo, CabecalhoParceriaDocumento } from './MasterSoccerEscudo';
 import { ConfirmacaoApagarModal } from './ConfirmacaoApagarModal';
+import { AjustarFotoModal } from './AjustarFotoModal';
 import {
   FormularioAtletaCadastro,
   POSICOES_CAMPO_OPTIONS,
@@ -224,6 +229,16 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
 
   // 8. ESTADO DE EDIÇÃO INLINE DO ATLETA (na aba Editar Dados do card expandido)
   const [dadosEdicao, setDadosEdicao] = useState<Record<string, Atleta>>({});
+  const [selecaoOrigemFotoAtletaId, setSelecaoOrigemFotoAtletaId] = useState<string | null>(null);
+  const [arquivoFotoEdicao, setArquivoFotoEdicao] = useState<{
+    atletaId: string;
+    file: File;
+  } | null>(null);
+  const [erroFotoEdicao, setErroFotoEdicao] = useState<string | null>(null);
+  const [salvandoFotoAtletaId, setSalvandoFotoAtletaId] = useState<string | null>(null);
+  const atletaIdFotoPendenteRef = useRef<string | null>(null);
+  const cameraEdicaoInputRef = useRef<HTMLInputElement | null>(null);
+  const galeriaEdicaoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Categorias disponíveis para filtro (GERAL, SUB-15, SUB-16, SUB-17, etc.)
   const categoriasFiltro = useMemo(() => {
@@ -604,6 +619,65 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
     }
   };
 
+  const handleSelecionarArquivoFotoEdicao = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const targetAtletaId = atletaIdFotoPendenteRef.current || selecaoOrigemFotoAtletaId;
+    setSelecaoOrigemFotoAtletaId(null);
+
+    if (!file || !targetAtletaId) return;
+    if (!file.type.startsWith('image/')) {
+      setErroFotoEdicao('Selecione um arquivo de imagem válido (JPG ou PNG).');
+      return;
+    }
+    setErroFotoEdicao(null);
+    setArquivoFotoEdicao({ atletaId: targetAtletaId, file });
+  };
+
+  const handleConfirmarFotoEdicao = async (fotoDataUrl: string) => {
+    if (!arquivoFotoEdicao) return;
+    const { atletaId } = arquivoFotoEdicao;
+    setArquivoFotoEdicao(null);
+    setErroFotoEdicao(null);
+
+    const baseAtleta = atletas.find((a) => a.id === atletaId) || dadosEdicao[atletaId];
+    if (!baseAtleta) return;
+
+    setDadosEdicao((prev) => ({
+      ...prev,
+      [atletaId]: { ...(prev[atletaId] || baseAtleta), fotoUrl: fotoDataUrl },
+    }));
+
+    setSalvandoFotoAtletaId(atletaId);
+    try {
+      await onSalvarAtleta({ ...baseAtleta, fotoUrl: fotoDataUrl });
+    } catch (err: any) {
+      setErroFotoEdicao('Erro ao salvar a foto: ' + (err?.message || err));
+    } finally {
+      setSalvandoFotoAtletaId(null);
+    }
+  };
+
+  const handleRemoverFotoEdicao = async (atletaId: string) => {
+    const baseAtleta = atletas.find((a) => a.id === atletaId) || dadosEdicao[atletaId];
+    if (!baseAtleta) return;
+    setErroFotoEdicao(null);
+
+    setDadosEdicao((prev) => ({
+      ...prev,
+      [atletaId]: { ...(prev[atletaId] || baseAtleta), fotoUrl: '' },
+    }));
+
+    setSalvandoFotoAtletaId(atletaId);
+    try {
+      await onSalvarAtleta({ ...baseAtleta, fotoUrl: '' });
+    } catch (err: any) {
+      setErroFotoEdicao('Erro ao remover a foto: ' + (err?.message || err));
+    } finally {
+      setSalvandoFotoAtletaId(null);
+    }
+  };
+
   // Salvar alterações inline na aba Editar Dados
   const handleSalvarEdicaoInline = async (atletaId: string) => {
     const atletaEditado = dadosEdicao[atletaId];
@@ -614,6 +688,7 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
 
     const rgLimpo = (atletaEditado.rg ?? atletaEditado.documento ?? '').trim();
     const cpfLimpo = (atletaEditado.cpf ?? '').trim();
+    const fotoLimpa = (atletaEditado.fotoUrl ?? '').trim();
     const payload: Atleta = {
       ...atletaEditado,
       nome: atletaEditado.nome.trim(),
@@ -621,10 +696,12 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
       rg: rgLimpo || undefined,
       cpf: cpfLimpo || undefined,
       documento: rgLimpo || cpfLimpo || undefined,
+      fotoUrl: fotoLimpa,
     };
 
     try {
       await onSalvarAtleta(payload);
+      setDadosEdicao((prev) => ({ ...prev, [atletaId]: payload }));
       alert('✓ Alterações do atleta salvas com sucesso!');
     } catch (err: any) {
       alert('Erro ao salvar alterações: ' + (err?.message || err));
@@ -1217,9 +1294,13 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
 
                           <button
                             type="button"
-                            onClick={() =>
-                              setMiniAbaAtiva((prev) => ({ ...prev, [atleta.id]: 'editar' }))
-                            }
+                            onClick={() => {
+                              setMiniAbaAtiva((prev) => ({ ...prev, [atleta.id]: 'editar' }));
+                              setErroFotoEdicao(null);
+                              setDadosEdicao((prev) =>
+                                prev[atleta.id] ? prev : { ...prev, [atleta.id]: { ...atleta } }
+                              );
+                            }}
                             className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
                               miniAba === 'editar'
                                 ? 'bg-blue-600 text-white shadow-2xs'
@@ -1524,6 +1605,77 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
                         {/* MINI-ABA 4: EDITAR DADOS */}
                         {miniAba === 'editar' && (
                           <div className="p-4 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-4">
+                            {/* TOPO DO FORMULÁRIO: FOTO ATUAL OU AVATAR VAZIO + [Trocar Foto] [Remover Foto] */}
+                            <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 space-y-3">
+                              <div className="flex flex-col sm:flex-row sm:items-center gap-3.5">
+                                {dadosEdit.fotoUrl && dadosEdit.fotoUrl.trim() ? (
+                                  <img
+                                    src={dadosEdit.fotoUrl}
+                                    alt={`Foto de ${dadosEdit.nome || atleta.nome}`}
+                                    className="w-20 h-20 rounded-full object-cover border-2 border-blue-500 shadow-sm bg-white shrink-0 mx-auto sm:mx-0"
+                                  />
+                                ) : (
+                                  <div
+                                    className="w-20 h-20 rounded-full bg-slate-200/80 dark:bg-slate-800 border-2 border-dashed border-slate-300 dark:border-slate-600 flex items-center justify-center text-slate-400 dark:text-slate-500 shrink-0 mx-auto sm:mx-0"
+                                    aria-label="Atleta sem foto"
+                                  >
+                                    <User className="w-9 h-9" />
+                                  </div>
+                                )}
+
+                                <div className="flex-1 min-w-0 space-y-2 text-center sm:text-left">
+                                  <div>
+                                    <span className="block text-xs font-black text-slate-800 dark:text-slate-100">
+                                      Foto do Atleta (opcional)
+                                    </span>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                      {salvandoFotoAtletaId === atleta.id
+                                        ? 'Salvando foto...'
+                                        : dadosEdit.fotoUrl && dadosEdit.fotoUrl.trim()
+                                        ? 'Toque em Trocar Foto para ajustar ou alterar'
+                                        : 'Sem foto cadastrada — adicione agora ou depois'}
+                                    </p>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={salvandoFotoAtletaId === atleta.id}
+                                      onClick={() => {
+                                        atletaIdFotoPendenteRef.current = atleta.id;
+                                        setErroFotoEdicao(null);
+                                        setSelecaoOrigemFotoAtletaId(atleta.id);
+                                      }}
+                                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 transition cursor-pointer inline-flex items-center gap-1.5 shadow-2xs"
+                                      style={{ backgroundColor: '#2563eb', color: '#ffffff' }}
+                                    >
+                                      <Camera className="w-3.5 h-3.5 shrink-0" />
+                                      <span>Trocar Foto</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        salvandoFotoAtletaId === atleta.id ||
+                                        !(dadosEdit.fotoUrl && dadosEdit.fotoUrl.trim())
+                                      }
+                                      onClick={() => handleRemoverFotoEdicao(atleta.id)}
+                                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer inline-flex items-center gap-1.5"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                      <span>Remover Foto</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {erroFotoEdicao && (
+                                <p className="text-xs font-bold text-rose-600 dark:text-rose-400">
+                                  {erroFotoEdicao}
+                                </p>
+                              )}
+                            </div>
+
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                               {/* 1. Nome Completo */}
                               <div className="sm:col-span-2">
@@ -2440,6 +2592,100 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Inputs ocultos para Câmera e Galeria na edição do atleta */}
+      <input
+        ref={cameraEdicaoInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        onChange={handleSelecionarArquivoFotoEdicao}
+        className="hidden"
+      />
+      <input
+        ref={galeriaEdicaoInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleSelecionarArquivoFotoEdicao}
+        className="hidden"
+      />
+
+      {/* Modal de escolha: Tirar Foto ou Escolher da Galeria */}
+      {selecaoOrigemFotoAtletaId &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="titulo-selecionar-origem-foto"
+            onClick={() => setSelecaoOrigemFotoAtletaId(null)}
+          >
+            <div
+              className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden p-5 space-y-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <h3
+                  id="titulo-selecionar-origem-foto"
+                  className="text-sm font-black text-slate-900 dark:text-white"
+                >
+                  Trocar Foto do Atleta
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setSelecaoOrigemFotoAtletaId(null)}
+                  className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                  aria-label="Fechar seleção de foto"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    atletaIdFotoPendenteRef.current = selecaoOrigemFotoAtletaId;
+                    cameraEdicaoInputRef.current?.click();
+                  }}
+                  className="min-h-[48px] px-4 py-3 rounded-2xl text-sm font-bold text-slate-800 dark:text-slate-100 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer flex items-center gap-3"
+                >
+                  <Camera className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span>Tirar Foto</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    atletaIdFotoPendenteRef.current = selecaoOrigemFotoAtletaId;
+                    galeriaEdicaoInputRef.current?.click();
+                  }}
+                  className="min-h-[48px] px-4 py-3 rounded-2xl text-sm font-bold text-slate-800 dark:text-slate-100 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer flex items-center gap-3"
+                >
+                  <ImageIcon className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span>Escolher da Galeria</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSelecaoOrigemFotoAtletaId(null)}
+                className="w-full min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Modal de Ajuste e Recorte de Foto estilo WhatsApp na Edição */}
+      <AjustarFotoModal
+        arquivo={arquivoFotoEdicao?.file ?? null}
+        textoConfirmar="Salvar Foto"
+        onCancelar={() => setArquivoFotoEdicao(null)}
+        onConfirmar={handleConfirmarFotoEdicao}
+      />
 
       {/* Modal de Confirmação Obrigatória para Excluir Atleta */}
       <ConfirmacaoApagarModal
