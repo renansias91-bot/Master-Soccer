@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
-import { AlertCircle, Check } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { AlertCircle, Camera, Check, Image as ImageIcon, Trash2 } from 'lucide-react';
 import { Atleta, PernaDominante, PosicaoAtleta } from '../types';
 import { CATEGORIAS_PADRAO } from '../services/storage';
+import { AjustarFotoModal } from './AjustarFotoModal';
 
 export interface PosicaoOption {
   sigla: string;
@@ -33,6 +34,74 @@ export function formatarCpf(valor: string): string {
   if (digits.length <= 6) return `${digits.slice(0, 3)}.${digits.slice(3)}`;
   if (digits.length <= 9) return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6)}`;
   return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9)}`;
+}
+
+export function validarCpf(valor: string): boolean {
+  const digits = valor.replace(/\D/g, '');
+  if (digits.length !== 11) return false;
+  if (/^(\d)\1{10}$/.test(digits)) return false;
+
+  let soma = 0;
+  for (let i = 0; i < 9; i++) {
+    soma += parseInt(digits.charAt(i), 10) * (10 - i);
+  }
+  let resto = (soma * 10) % 11;
+  if (resto === 10 || resto === 11) resto = 0;
+  if (resto !== parseInt(digits.charAt(9), 10)) return false;
+
+  soma = 0;
+  for (let i = 0; i < 10; i++) {
+    soma += parseInt(digits.charAt(i), 10) * (11 - i);
+  }
+  resto = (soma * 10) % 11;
+  if (resto === 10 || resto === 11) resto = 0;
+  return resto === parseInt(digits.charAt(10), 10);
+}
+
+export async function compactarFotoAtleta(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new window.Image();
+
+    img.onload = () => {
+      try {
+        const maxDim = 800;
+        const origW = img.naturalWidth || img.width || 800;
+        const origH = img.naturalHeight || img.height || 800;
+        const escala = Math.min(1, maxDim / origW, maxDim / origH);
+        const largura = Math.max(1, Math.round(origW * escala));
+        const altura = Math.max(1, Math.round(origH * escala));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = largura;
+        canvas.height = altura;
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Não foi possível processar a imagem.'));
+          return;
+        }
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, largura, altura);
+        ctx.drawImage(img, 0, 0, largura, altura);
+
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
+        resolve(dataUrl);
+      } catch (err) {
+        reject(err);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Arquivo de imagem inválido ou corrompido.'));
+    };
+
+    img.src = objectUrl;
+  });
 }
 
 export function formatarTelefone(valor: string): string {
@@ -97,9 +166,16 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
   const [dataNascimento, setDataNascimento] = useState('');
   const [nomeResponsavel, setNomeResponsavel] = useState('');
   const [telefoneResponsavel, setTelefoneResponsavel] = useState('');
+  const [fotoUrl, setFotoUrl] = useState('');
+  const [arquivoFotoAjustar, setArquivoFotoAjustar] = useState<File | null>(null);
 
   const [erro, setErro] = useState<string | null>(null);
+  const [erroCpf, setErroCpf] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
+
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const galeriaInputRef = useRef<HTMLInputElement | null>(null);
+  const cpfInputRef = useRef<HTMLInputElement | null>(null);
 
   const limparFormulario = () => {
     setNomeCompleto('');
@@ -114,15 +190,40 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
     setDataNascimento('');
     setNomeResponsavel('');
     setTelefoneResponsavel('');
+    setFotoUrl('');
+    setArquivoFotoAjustar(null);
     setErro(null);
+    setErroCpf(null);
+  };
+
+  const handleSelecionarFoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (file.type && !file.type.startsWith('image/')) {
+      setErro('Selecione um arquivo de imagem válido.');
+      return;
+    }
+
+    setErro(null);
+    // NÃO salva direto: abre a tela de Ajustar Foto estilo WhatsApp
+    setArquivoFotoAjustar(file);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErro(null);
+    setErroCpf(null);
 
     if (!nomeCompleto.trim()) {
       setErro('Informe o Nome Completo do Atleta.');
+      return;
+    }
+    if (!validarCpf(cpf)) {
+      setErro('CPF é obrigatório');
+      setErroCpf('CPF é obrigatório');
+      cpfInputRef.current?.focus();
       return;
     }
     if (!categoria) {
@@ -148,8 +249,8 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
       nomeCompleto: nomeTrim,
       apelido: apelido.trim() || undefined,
       rg: rgTrim || undefined,
-      cpf: cpfTrim || undefined,
-      documento: rgTrim || cpfTrim || undefined,
+      cpf: cpfTrim,
+      documento: rgTrim || cpfTrim,
       categoria,
       posicao,
       pernaDominante,
@@ -158,6 +259,7 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
       dataNascimento: dataNascimento || '',
       nomeResponsavel: nomeResponsavel.trim(),
       telefoneResponsavel: telefoneResponsavel.trim() || undefined,
+      fotoUrl: fotoUrl || undefined,
       status: 'Ativo',
       dataCadastro: new Date().toISOString().split('T')[0],
     };
@@ -207,13 +309,13 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
           />
         </div>
 
-        {/* 2. Apelido (Campinho / Estratégia) */}
+        {/* 2. Apelido */}
         <div className="sm:col-span-2">
           <label
             htmlFor="campo-apelido"
-            className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
+            className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 whitespace-nowrap"
           >
-            Apelido (Campinho / Estratégia)
+            Apelido
           </label>
           <input
             id="campo-apelido"
@@ -225,11 +327,11 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
           />
         </div>
 
-        {/* 3. Identidade / RG */}
+        {/* 3. Identidade / RG (Opcional) */}
         <div>
           <label
             htmlFor="campo-rg"
-            className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
+            className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 whitespace-nowrap"
           >
             Identidade / RG
           </label>
@@ -243,23 +345,42 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
           />
         </div>
 
-        {/* 4. CPF */}
+        {/* 4. CPF * (Obrigatório) */}
         <div>
           <label
             htmlFor="campo-cpf"
-            className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
+            className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 whitespace-nowrap"
           >
-            CPF
+            CPF <span className="text-red-600">*</span>
           </label>
           <input
+            ref={cpfInputRef}
             id="campo-cpf"
             type="text"
             inputMode="numeric"
+            required
+            maxLength={14}
             placeholder="000.000.000-00"
             value={cpf}
-            onChange={(e) => setCpf(formatarCpf(e.target.value))}
-            className="w-full min-h-[46px] px-4 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+            onChange={(e) => {
+              const formatado = formatarCpf(e.target.value);
+              setCpf(formatado);
+              if (erroCpf) {
+                setErroCpf(null);
+              }
+              if (erro === 'CPF é obrigatório') {
+                setErro(null);
+              }
+            }}
+            className={`w-full min-h-[46px] px-4 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border rounded-xl text-slate-900 dark:text-white font-semibold focus:outline-none focus:ring-2 ${
+              erroCpf
+                ? 'border-red-500 focus:ring-red-500'
+                : 'border-slate-300 dark:border-slate-700 focus:ring-blue-600'
+            }`}
           />
+          {erroCpf && (
+            <p className="text-xs font-bold text-red-600 dark:text-red-400 mt-1">{erroCpf}</p>
+          )}
         </div>
 
         {/* 5. Categoria * - botões para marcar */}
@@ -441,6 +562,75 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
             className="w-full min-h-[46px] px-4 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
         </div>
+
+        {/* 13. Foto do Atleta (opcional) - por último, logo acima do botão de cadastrar */}
+        <div className="sm:col-span-2">
+          <span className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-2">
+            Foto do Atleta (opcional)
+          </span>
+
+          {/* Inputs ocultos para Câmera e Galeria */}
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleSelecionarFoto}
+            className="hidden"
+          />
+          <input
+            ref={galeriaInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleSelecionarFoto}
+            className="hidden"
+          />
+
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+            {fotoUrl && (
+              <div className="flex items-center gap-4">
+                <img
+                  src={fotoUrl}
+                  alt="Prévia da foto do atleta"
+                  className="w-20 h-20 rounded-full object-cover border-2 border-blue-500 shadow-sm shrink-0 bg-white"
+                />
+                <div className="space-y-1.5 min-w-0">
+                  <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                    Foto pronta para salvar
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setFotoUrl('')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 transition cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remover foto</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer flex items-center justify-center gap-2"
+              >
+                <Camera className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span>{fotoUrl ? 'Tirar Outra Foto' : 'Tirar Foto'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => galeriaInputRef.current?.click()}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer flex items-center justify-center gap-2"
+              >
+                <ImageIcon className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span>{fotoUrl ? 'Trocar da Galeria' : 'Escolher da Galeria'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div className="pt-2">
@@ -453,6 +643,16 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
           {ocupado ? 'Salvando cadastro...' : textoBotaoSalvar}
         </button>
       </div>
+
+      {/* Modal de Ajuste / Enquadramento Circular estilo WhatsApp */}
+      <AjustarFotoModal
+        arquivo={arquivoFotoAjustar}
+        onCancelar={() => setArquivoFotoAjustar(null)}
+        onConfirmar={(fotoEnquadrada) => {
+          setFotoUrl(fotoEnquadrada);
+          setArquivoFotoAjustar(null);
+        }}
+      />
     </form>
   );
 };
