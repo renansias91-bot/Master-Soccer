@@ -1742,7 +1742,7 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
           <div className="pt-1">{renderStatusEscalacao(jogo)}</div>
         </div>
 
-        {/* Botões: linha 1 [Editar Resultado] [Excluir] | linha 2 [Ver avaliação >] */}
+        {/* Botões: linha 1 [Editar Resultado] [Excluir] | linha 2 [Escalação] [Ver avaliação >] */}
         <div className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-700">
           <div className="flex flex-nowrap items-center gap-1.5">
             <button
@@ -1766,14 +1766,31 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => handleAbrirAvaliacaoJogo(jogo, true)}
-            style={{ backgroundColor: '#2563eb' }}
-            className="w-full min-h-[42px] px-4 py-2 rounded-xl text-[15px] font-bold text-white hover:bg-blue-700 active:scale-98 transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-          >
-            <span>Ver avaliação &gt;</span>
-          </button>
+          <div className={onNavegarEscalacao ? 'grid grid-cols-2 gap-2' : ''}>
+            {onNavegarEscalacao && (
+              <button
+                type="button"
+                onClick={() => {
+                  ultimoJogoAbertoIdRef.current = jogo.id;
+                  onNavegarEscalacao(jogo.id);
+                }}
+                className="w-full min-h-[42px] px-3 py-2 rounded-xl text-[14px] sm:text-[15px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200 dark:border-blue-800 active:scale-98 flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                title="Montar ou editar escalação do jogo"
+              >
+                <Users className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span>Escalação</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => handleAbrirAvaliacaoJogo(jogo, true)}
+              style={{ backgroundColor: '#2563eb' }}
+              className="w-full min-h-[42px] px-3 py-2 rounded-xl text-[14px] sm:text-[15px] font-bold text-white hover:bg-blue-700 active:scale-98 transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
+            >
+              <span>Ver avaliação &gt;</span>
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -1830,7 +1847,7 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
           </div>
         </div>
 
-        {/* Botões: linha 1 [Lançar Resultado] [Editar] [Excluir] | linha 2 [Avaliar >] */}
+        {/* Botões: linha 1 [Lançar Resultado] [Editar] [Excluir] | linha 2 [Escalação] [Avaliar >] */}
         <div className="space-y-2 pt-3 border-t border-amber-200/80 dark:border-slate-800">
           <div className="flex flex-nowrap items-center gap-1.5">
             <button
@@ -1867,15 +1884,32 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => handleAbrirAvaliacaoJogo(jogo, false)}
-            style={{ backgroundColor: '#2563eb' }}
-            className="w-full min-h-[42px] px-4 py-2 rounded-xl text-[15px] font-bold text-white hover:bg-blue-700 active:scale-98 transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-            title="Avaliar os jogadores desta partida"
-          >
-            <span>Avaliar &gt;</span>
-          </button>
+          <div className={onNavegarEscalacao ? 'grid grid-cols-2 gap-2' : ''}>
+            {onNavegarEscalacao && (
+              <button
+                type="button"
+                onClick={() => {
+                  ultimoJogoAbertoIdRef.current = jogo.id;
+                  onNavegarEscalacao(jogo.id);
+                }}
+                className="w-full min-h-[42px] px-3 py-2 rounded-xl text-[14px] sm:text-[15px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200 dark:border-blue-800 active:scale-98 flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                title="Montar ou editar escalação do jogo"
+              >
+                <Users className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span>Escalação</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => handleAbrirAvaliacaoJogo(jogo, false)}
+              style={{ backgroundColor: '#2563eb' }}
+              className="w-full min-h-[42px] px-3 py-2 rounded-xl text-[14px] sm:text-[15px] font-bold text-white hover:bg-blue-700 active:scale-98 transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
+              title="Avaliar os jogadores desta partida"
+            >
+              <span>Avaliar &gt;</span>
+            </button>
+          </div>
         </div>
       </div>
     );

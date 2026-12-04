@@ -33,6 +33,7 @@ import {
   PosicaoAtleta,
   CandidatoPeneira,
   PosicaoPeneira,
+  Trofeu,
 } from './types';
 import {
   storageService,
@@ -496,6 +497,9 @@ export default function App() {
 
   // Handlers para Atletas
   const handleSalvarAtleta = async (atleta: Atleta) => {
+    if (atleta.categoria?.trim()) {
+      garantirCategoriaNoSistema(atleta.categoria);
+    }
     try {
       if (atleta.id && !atleta.id.startsWith('temp-')) {
         await firebaseService.atualizarAtleta(atleta.id, atleta);
@@ -967,7 +971,23 @@ export default function App() {
     }
   };
 
-  // Helper: Garante que a competição digitada no Jogo exista no Financeiro (cria com R$ 0,00 / R$ 0,00 se for nova)
+  // Helper: Garante que uma categoria exista na lista oficial do sistema (Painel, Agenda, Troféus, Financeiro)
+  const garantirCategoriaNoSistema = (nomeCategoria?: string) => {
+    const limpa = (nomeCategoria || '').trim();
+    if (!limpa) return;
+    setCategorias((prev) => {
+      const jaExiste = prev.some((c) => c.trim().toLowerCase() === limpa.toLowerCase());
+      if (jaExiste) return prev;
+      const atualizadas = [...prev, limpa];
+      storageService.salvarCategorias(atualizadas);
+      firebaseService.salvarCategorias(atualizadas).catch((err) => {
+        console.warn('Categoria salva localmente (offline):', err);
+      });
+      return atualizadas;
+    });
+  };
+
+  // Helper: Garante que a competição digitada no Jogo ou Troféu exista no Financeiro (cria com R$ 0,00 / R$ 0,00 se for nova)
   const garantirCompeticaoNoFinanceiro = async (
     nomeCompeticao: string,
     categoriaJogo?: string
@@ -997,6 +1017,51 @@ export default function App() {
     });
 
     return novaComp;
+  };
+
+  const limparCompeticaoOrfaSemTaxa = (nomeCompeticao?: string, jogosBase?: JogoAgenda[]) => {
+    const norm = normalizarNomeCompeticao(nomeCompeticao || '');
+    if (!norm) return;
+
+    const listaJogos = jogosBase || storageService.getJogosAgenda();
+    const usadaEmJogo = listaJogos.some((j) => normalizarNomeCompeticao(j.tipo) === norm);
+    const usadaEmTrofeu = storageService
+      .getTrofeus()
+      .some((t) => normalizarNomeCompeticao(t.campeonato) === norm);
+
+    if (usadaEmJogo || usadaEmTrofeu) return;
+
+    const compsAtuais = storageService.getCompeticoes();
+    const orfas = compsAtuais.filter(
+      (c) =>
+        c.id !== 'taxa-jogo-padrao' &&
+        normalizarNomeCompeticao(c.nome) === norm &&
+        Number(c.valorInscricao || 0) === 0 &&
+        Number(c.valorJogo || 0) === 0
+    );
+
+    if (orfas.length > 0) {
+      orfas.forEach((c) => {
+        storageService.excluirCompeticao(c.id);
+        firebaseService.excluirCompeticao(c.id).catch(() => {});
+      });
+      setCompeticoes(storageService.getCompeticoes());
+    }
+  };
+
+  const handleSalvarTrofeu = async (trofeu: Trofeu) => {
+    if (trofeu.categoria?.trim()) {
+      garantirCategoriaNoSistema(trofeu.categoria);
+    }
+    if (trofeu.campeonato?.trim()) {
+      await garantirCompeticaoNoFinanceiro(trofeu.campeonato, 'TODAS');
+    }
+  };
+
+  const handleExcluirTrofeu = (_id: string | number, trofeuExcluido?: Trofeu) => {
+    if (trofeuExcluido?.campeonato) {
+      limparCompeticaoOrfaSemTaxa(trofeuExcluido.campeonato);
+    }
   };
 
   // Helper: Salva registro financeiro de um atleta local + estado + nuvem
@@ -1201,6 +1266,11 @@ export default function App() {
 
   // Handlers para Jogos da Agenda
   const handleSalvarJogo = async (jogo: JogoAgenda) => {
+    // 0. Garante categoria no sistema se for nova
+    if (jogo.categoria?.trim()) {
+      garantirCategoriaNoSistema(jogo.categoria);
+    }
+
     // 1. Garante criação automática da competição no Financeiro caso seja um nome novo
     const comp = await garantirCompeticaoNoFinanceiro(jogo.tipo, jogo.categoria);
 
@@ -1327,12 +1397,16 @@ export default function App() {
         }
         exibirToast('Avaliação apagada com sucesso.');
       } else if (itemParaExcluir.tipo === 'jogo') {
+        const jogoExcluido = jogos.find((j) => j.id === itemParaExcluir.id);
         await firebaseService.excluirJogo(itemParaExcluir.id);
         storageService.excluirJogoAgenda(itemParaExcluir.id);
         const jogosRestantes = storageService.getJogosAgenda();
         setJogos(jogosRestantes);
         setAvaliacoes(storageService.getAvaliacoes());
         limparDebitosPendentesDeJogo(itemParaExcluir.id, undefined, true, true, jogosRestantes);
+        if (jogoExcluido?.tipo) {
+          limparCompeticaoOrfaSemTaxa(jogoExcluido.tipo, jogosRestantes);
+        }
         exibirToast('Jogo, escalação e avaliações foram excluídos com sucesso.');
       } else if (itemParaExcluir.tipo === 'testefisico') {
         await firebaseService.excluirTesteFisico(itemParaExcluir.id);
@@ -1380,6 +1454,69 @@ export default function App() {
     if (tourAtivo && atletas.length === 0) return [TOUR_ATLETA_DEMO];
     return atletas;
   }, [tourAtivo, atletas]);
+
+  // FONTE ÚNICA DO SISTEMA (Painel Principal + Agenda + Troféus + Financeiro)
+  const categoriasSistema = React.useMemo(() => {
+    const mapa = new Map<string, string>();
+    const adicionar = (cat?: string) => {
+      const limpa = (cat || '').trim();
+      if (!limpa) return;
+      const chave = limpa.toLowerCase();
+      if (!mapa.has(chave)) {
+        mapa.set(chave, limpa);
+      }
+    };
+
+    categorias.forEach((c) => adicionar(c));
+    atletas.forEach((a) => adicionar(a.categoria));
+    jogos.forEach((j) => adicionar(j.categoria));
+
+    const extrairNum = (cat: string) => {
+      const m = cat.match(/\d+/);
+      return m ? parseInt(m[0], 10) : 999;
+    };
+
+    return Array.from(mapa.values()).sort((a, b) => {
+      const na = extrairNum(a);
+      const nb = extrairNum(b);
+      if (na !== nb) return na - nb;
+      return a.localeCompare(b, 'pt-BR');
+    });
+  }, [categorias, atletas, jogos]);
+
+  const competicoesSistema = React.useMemo(() => {
+    const mapa = new Map<string, { nome: string; count: number }>();
+
+    // 1. Prioriza nomes exatos dos jogos do Painel Principal / Agenda
+    jogos.forEach((j) => {
+      const nomeComp = (j.tipo || '').trim() || 'Amistoso';
+      const chave = normalizarNomeCompeticao(nomeComp);
+      const atual = mapa.get(chave);
+      if (atual) {
+        atual.count += 1;
+      } else {
+        mapa.set(chave, { nome: nomeComp, count: 1 });
+      }
+    });
+
+    // 2. Inclui competições cadastradas no Financeiro / Troféus que ainda não tenham jogo
+    competicoes.forEach((c) => {
+      if (c.id === 'taxa-jogo-padrao') return;
+      const nomeComp = (c.nome || '').trim();
+      if (!nomeComp) return;
+      const chave = normalizarNomeCompeticao(nomeComp);
+      if (!mapa.has(chave)) {
+        mapa.set(chave, { nome: nomeComp, count: 0 });
+      }
+    });
+
+    return Array.from(mapa.values())
+      .sort((a, b) => {
+        if (b.count !== a.count) return b.count - a.count;
+        return a.nome.localeCompare(b.nome, 'pt-BR');
+      })
+      .map((item) => item.nome);
+  }, [jogos, competicoes]);
 
   const aplicarEstadoDoPasso = (tipo: TipoTourGuiado, idx: number) => {
     const passo = PASSOS_POR_TOUR[tipo]?.[idx];
@@ -1996,8 +2133,9 @@ export default function App() {
           <PainelGeral
             atletas={atletas}
             avaliacoes={avaliacoes}
-            categorias={categorias}
+            categorias={categoriasSistema}
             jogos={jogos}
+            competicoesSistema={competicoesSistema}
             onNavegarPlantel={handleNavegarPlantel}
             onSelecionarAtleta={handleAbrirRelatorioAtleta}
             onNavegarJogo={handleNavegarJogoDoPainel}
@@ -2020,7 +2158,7 @@ export default function App() {
             jogos={jogosParaExibicao}
             atletas={atletasParaExibicao}
             avaliacoes={avaliacoes}
-            categorias={categorias}
+            categorias={categoriasSistema}
             jogoFocarInfo={jogoFocarInfo}
             onLimparJogoFocar={() => setJogoFocarInfo(null)}
             onNovoJogo={handleAbrirNovoJogo}
@@ -2083,7 +2221,12 @@ export default function App() {
           }}
           style={{ display: abaAtiva === 'trofeus' ? 'block' : 'none' }}
         >
-          <AbaTrofeus />
+          <AbaTrofeus
+            categoriasDisponiveis={categoriasSistema}
+            competicoesDisponiveis={competicoesSistema}
+            onSalvarTrofeu={handleSalvarTrofeu}
+            onExcluirTrofeu={handleExcluirTrofeu}
+          />
         </div>
 
         {/* TELAS DO MENU ☰ */}
@@ -2097,7 +2240,7 @@ export default function App() {
             (financeiroDesbloqueado ? (
               <FinanceiroView
                 atletas={atletas}
-                categorias={categorias}
+                categorias={categoriasSistema}
                 competicoes={competicoes}
                 registrosFinanceiros={registrosFinanceiros}
                 onAtualizarCompeticoes={(novas) => setCompeticoes(novas)}
@@ -2264,9 +2407,10 @@ export default function App() {
           return handleSalvarJogo(novoJogo);
         }}
         jogoEditando={jogoEditando}
-        categoriasDisponiveis={categorias}
+        categoriasDisponiveis={categoriasSistema}
         categoriaPadrao={categoriaAtiva === 'TODAS' ? 'SUB-15' : categoriaAtiva}
         competicoesFinanceiro={competicoes}
+        competicoesSistema={competicoesSistema}
       />
 
       {/* Modal de Atleta */}

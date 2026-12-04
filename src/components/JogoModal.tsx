@@ -13,6 +13,7 @@ interface JogoModalProps {
   categoriasDisponiveis: string[];
   categoriaPadrao?: string;
   competicoesFinanceiro?: ItemCompeticaoTaxa[];
+  competicoesSistema?: string[];
 }
 
 const aplicarMascaraData = (valor: string): string => {
@@ -29,6 +30,7 @@ export const JogoModal: React.FC<JogoModalProps> = ({
   jogoEditando,
   categoriasDisponiveis,
   competicoesFinanceiro = [],
+  competicoesSistema,
 }) => {
   const [adversario, setAdversario] = useState('');
   const [dataJogo, setDataJogo] = useState('');
@@ -308,42 +310,48 @@ export const JogoModal: React.FC<JogoModalProps> = ({
             />
 
             {(() => {
-              const listaComps = competicoesFinanceiro.filter((c) => {
-                if (!c.nome?.trim() || c.id === 'taxa-jogo-padrao') return false;
-                if (!categoria.trim()) return true;
-                return !c.categoria || c.categoria === 'TODAS' || c.categoria === categoria.trim();
-              });
-              const nomesVistos = new Set<string>();
-              const compsUnicas = listaComps.filter((c) => {
-                const k = normalizarNomeCompeticao(c.nome);
-                if (nomesVistos.has(k)) return false;
-                nomesVistos.add(k);
-                return true;
+              const mapaComps = new Map<string, string>();
+              const adicionarNome = (nome?: string) => {
+                const limpo = (nome || '').trim();
+                if (!limpo) return;
+                const chave = normalizarNomeCompeticao(limpo);
+                if (!mapaComps.has(chave)) {
+                  mapaComps.set(chave, limpo);
+                }
+              };
+
+              if (competicoesSistema && competicoesSistema.length > 0) {
+                competicoesSistema.forEach((nome) => adicionarNome(nome));
+              }
+              competicoesFinanceiro.forEach((c) => {
+                if (c.id === 'taxa-jogo-padrao') return;
+                adicionarNome(c.nome);
               });
 
+              const compsUnicas = Array.from(mapaComps.values());
               if (compsUnicas.length === 0) return null;
 
               return (
                 <div className="pt-1">
                   <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1.5">
-                    Competições já cadastradas no Financeiro:
+                    Competições do sistema:
                   </p>
                   <div className="flex flex-wrap gap-1.5">
-                    {compsUnicas.map((comp) => {
+                    {compsUnicas.map((nomeComp) => {
                       const selecionada =
-                        normalizarNomeCompeticao(tipo) === normalizarNomeCompeticao(comp.nome);
+                        normalizarNomeCompeticao(tipo) === normalizarNomeCompeticao(nomeComp);
                       return (
                         <button
-                          key={comp.id}
+                          key={nomeComp}
                           type="button"
-                          onClick={() => setTipo(comp.nome)}
+                          onClick={() => setTipo(nomeComp)}
                           className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
                             selecionada
                               ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
                               : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-blue-50 hover:border-blue-400 dark:hover:bg-slate-700'
                           }`}
                         >
-                          {comp.nome}
+                          {nomeComp}
                         </button>
                       );
                     })}

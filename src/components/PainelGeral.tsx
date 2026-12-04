@@ -24,6 +24,8 @@ import { storageService } from '../services/storage';
 import {
   formatarDataExibicao,
   dataParaValorOrdenacao,
+  dataHoraParaValorOrdenacao,
+  getDataAtualBrasil,
   formatarDataAmigavelJogo,
 } from '../utils/dateUtils';
 import { obterIniciaisApelido } from '../utils/apelidoUtils';
@@ -37,6 +39,7 @@ interface PainelGeralProps {
   avaliacoes: AvaliacaoJogo[];
   categorias: string[];
   jogos?: JogoAgenda[];
+  competicoesSistema?: string[];
   onNavegarPlantel: (categoria?: string) => void;
   onSelecionarAtleta: (atleta: Atleta) => void;
   onNovaAvaliacao: () => void;
@@ -100,6 +103,7 @@ export const PainelGeral: React.FC<PainelGeralProps> = ({
   avaliacoes,
   categorias,
   jogos: jogosProps,
+  competicoesSistema,
   onNavegarPlantel,
   onSelecionarAtleta,
   onNovaAvaliacao,
@@ -154,23 +158,23 @@ export const PainelGeral: React.FC<PainelGeralProps> = ({
     return storageService.getJogosAgenda();
   }, [jogosProps]);
 
-  // Lista dinâmica de categorias: GERAL | SUB-15 | SUB-16 | SUB-17 + qualquer outra existente
+  // Lista dinâmica de categorias: GERAL + categorias oficiais e ativas do sistema
   const todasCategorias = useMemo(() => {
-    const catsSet = new Set<string>();
-    categorias.forEach((c) => {
-      if (c && c.trim()) catsSet.add(c.trim());
-    });
-    atletas.forEach((a) => {
-      if (a.categoria && a.categoria.trim()) catsSet.add(a.categoria.trim());
-    });
-    listaJogos.forEach((j) => {
-      if (j.categoria && j.categoria.trim()) catsSet.add(j.categoria.trim());
-    });
-    avaliacoes.forEach((av) => {
-      if (av.categoria && av.categoria.trim()) catsSet.add(av.categoria.trim());
-    });
+    const mapaCats = new Map<string, string>();
+    const registrar = (cat?: string) => {
+      const limpa = (cat || '').trim();
+      if (!limpa) return;
+      const chave = limpa.toLowerCase();
+      if (!mapaCats.has(chave)) {
+        mapaCats.set(chave, limpa);
+      }
+    };
 
-    const arr = Array.from(catsSet);
+    categorias.forEach((c) => registrar(c));
+    atletas.forEach((a) => registrar(a.categoria));
+    listaJogos.forEach((j) => registrar(j.categoria));
+
+    const arr = Array.from(mapaCats.values());
     const prioridade: Record<string, number> = {
       'SUB-15': 1,
       'SUB-16': 2,
@@ -182,10 +186,13 @@ export const PainelGeral: React.FC<PainelGeralProps> = ({
     arr.sort((a, b) => (prioridade[a] || 99) - (prioridade[b] || 99));
 
     return ['GERAL', ...arr];
-  }, [categorias, atletas, listaJogos, avaliacoes]);
+  }, [categorias, atletas, listaJogos]);
 
-  // Lista dinâmica de competições existentes (mesma regra da Agenda: somente competições com >= 1 jogo em qualquer categoria)
+  // Lista dinâmica de competições existentes (mesma fonte única de Painel, Agenda, Troféus e Financeiro)
   const todasCompeticoes = useMemo(() => {
+    if (competicoesSistema) {
+      return ['Todas', ...competicoesSistema];
+    }
     const contagem: Record<string, number> = {};
     listaJogos.forEach((j) => {
       const nomeComp = j.tipo?.trim() || 'Amistoso';
@@ -199,7 +206,7 @@ export const PainelGeral: React.FC<PainelGeralProps> = ({
       })
       .map(([nome]) => nome);
     return ['Todas', ...arr];
-  }, [listaJogos]);
+  }, [competicoesSistema, listaJogos]);
 
   // Se o último jogo de uma competição selecionada foi apagado, volta automaticamente para 'Todas'
   useEffect(() => {
@@ -441,34 +448,36 @@ export const PainelGeral: React.FC<PainelGeralProps> = ({
   }, [estatisticasDesempenho.partidasEvolucao, pontoAtivoIndex]);
 
   // =========================================================
-  // PRÓXIMOS JOGOS (3 PRÓXIMOS EM ORDEM DE DATA E HORÁRIO)
+  // PRÓXIMOS JOGOS (3 PRÓXIMOS COM DATA >= HOJE EM ORDEM DE DATA E HORÁRIO)
   // Obedece os mesmos 2 filtros ativos (Categoria e Competição)
   // =========================================================
   const proximosJogos = useMemo(() => {
-    const jogosNaoRealizados = listaJogos.filter((j) => !j.realizado);
-
+    const hojeVal = dataParaValorOrdenacao(getDataAtualBrasil());
     const catFiltro = categoriaAtiva.trim().toUpperCase();
-    const compFiltro = competicaoAtiva.trim().toLowerCase();
+    const compFiltro = competicaoAtiva.trim().replace(/\s+/g, ' ').toLowerCase();
 
-    const filtrados = jogosNaoRealizados.filter((j) => {
+    const filtrados = listaJogos.filter((j) => {
+      if (j.realizado) return false;
+
+      const dataVal = dataParaValorOrdenacao(j.dataJogo);
+      if (dataVal <= 0 || dataVal < hojeVal) return false;
+
       const matchCat =
-        categoriaAtiva === 'GERAL' ||
+        catFiltro === 'GERAL' ||
         (j.categoria || '').trim().toUpperCase() === catFiltro;
       const matchComp =
-        competicaoAtiva === 'Todas' ||
-        (j.tipo || '').trim().toLowerCase() === compFiltro;
+        compFiltro === 'todas' ||
+        (j.tipo || '').trim().replace(/\s+/g, ' ').toLowerCase() === compFiltro;
+
       return matchCat && matchComp;
     });
 
     // Ordena do mais próximo para o mais distante (crescente de data e hora)
-    filtrados.sort((a, b) => {
-      const valA = dataParaValorOrdenacao(a.dataJogo);
-      const valB = dataParaValorOrdenacao(b.dataJogo);
-      if (valA !== valB) return valA - valB;
-      const horaA = a.hora || '00:00';
-      const horaB = b.hora || '00:00';
-      return horaA.localeCompare(horaB);
-    });
+    filtrados.sort(
+      (a, b) =>
+        dataHoraParaValorOrdenacao(a.dataJogo, a.hora) -
+        dataHoraParaValorOrdenacao(b.dataJogo, b.hora)
+    );
 
     return filtrados.slice(0, 3);
   }, [categoriaAtiva, competicaoAtiva, listaJogos]);
@@ -1306,7 +1315,9 @@ export const PainelGeral: React.FC<PainelGeralProps> = ({
           <div className="p-6 text-center bg-slate-50/70 dark:bg-slate-850 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 space-y-2.5">
             <Calendar className="w-8 h-8 text-slate-400 mx-auto" />
             <h4 className="text-base font-bold text-slate-700 dark:text-slate-200">
-              Nenhum próximo jogo para este filtro
+              {categoriaAtiva === 'GERAL' && competicaoAtiva === 'Todas'
+                ? 'Nenhum próximo jogo agendado'
+                : 'Nenhum próximo jogo para essa categoria / competição'}
             </h4>
             <p className="text-[14px] text-slate-500 dark:text-slate-400 max-w-md mx-auto">
               {categoriaAtiva === 'GERAL' && competicaoAtiva === 'Todas'

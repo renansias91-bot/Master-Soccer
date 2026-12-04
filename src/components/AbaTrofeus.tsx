@@ -1,17 +1,21 @@
 import React, { useState, useEffect } from 'react';
 import { Trophy, Plus, Trash2, X, Award, CheckCircle2 } from 'lucide-react';
 import { Trofeu } from '../types';
-import { storageService } from '../services/storage';
+import { storageService, normalizarNomeCompeticao } from '../services/storage';
 import { ConfirmacaoApagarModal } from './ConfirmacaoApagarModal';
 
 interface AbaTrofeusProps {
   trofeus?: Trofeu[];
+  categoriasDisponiveis?: string[];
+  competicoesDisponiveis?: string[];
   onSalvarTrofeu?: (trofeu: Trofeu) => void;
-  onExcluirTrofeu?: (id: string | number) => void;
+  onExcluirTrofeu?: (id: string | number, trofeuExcluido?: Trofeu) => void;
 }
 
 export const AbaTrofeus: React.FC<AbaTrofeusProps> = ({
   trofeus: trofeusProps,
+  categoriasDisponiveis = [],
+  competicoesDisponiveis = [],
   onSalvarTrofeu,
   onExcluirTrofeu,
 }) => {
@@ -38,15 +42,27 @@ export const AbaTrofeus: React.FC<AbaTrofeusProps> = ({
   const totalPrata = trofeus.filter((t) => t.resultado === 'vice').length;
 
   const salvarTrofeu = () => {
-    if (!campeonato.trim() || !categoria.trim()) {
-      alert('Preencha o Campeonato e a Categoria');
+    if (!categoria.trim() || !campeonato.trim()) {
+      alert('Preencha a Categoria e o Campeonato');
       return;
     }
 
+    const catDigitada = categoria.trim();
+    const catExistente = categoriasDisponiveis.find(
+      (c) => c.trim().toLowerCase() === catDigitada.toLowerCase()
+    );
+    const categoriaFinal = catExistente || catDigitada;
+
+    const compDigitada = campeonato.trim();
+    const compExistente = competicoesDisponiveis.find(
+      (c) => normalizarNomeCompeticao(c) === normalizarNomeCompeticao(compDigitada)
+    );
+    const campeonatoFinal = compExistente || compDigitada;
+
     const novoTrofeu: Trofeu = {
       id: Date.now(),
-      campeonato: campeonato.trim(),
-      categoria: categoria.trim(),
+      campeonato: campeonatoFinal,
+      categoria: categoriaFinal,
       resultado,
       dataConquista: new Date().toLocaleDateString('pt-BR'),
     };
@@ -70,13 +86,14 @@ export const AbaTrofeus: React.FC<AbaTrofeusProps> = ({
 
   const handleConfirmarExcluirTrofeu = () => {
     if (!trofeuParaExcluir) return;
-    const id = trofeuParaExcluir.id;
+    const alvo = trofeuParaExcluir;
+    const id = alvo.id;
     const novaLista = trofeus.filter((t) => String(t.id) !== String(id));
     setTrofeus(novaLista);
     storageService.salvarTrofeus(novaLista);
 
     if (onExcluirTrofeu) {
-      onExcluirTrofeu(id);
+      onExcluirTrofeu(id, alvo);
     }
     setTrofeuParaExcluir(null);
     setFeedback('✓ Troféu removido da galeria.');
@@ -190,19 +207,7 @@ export const AbaTrofeus: React.FC<AbaTrofeusProps> = ({
             </button>
           </div>
 
-          <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
-              Campeonato
-            </label>
-            <input
-              type="text"
-              value={campeonato}
-              onChange={(e) => setCampeonato(e.target.value)}
-              placeholder="Ex: Liga Nacional 2025"
-              className="w-full p-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
-            />
-          </div>
-
+          {/* 1º CATEGORIA */}
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
               Categoria
@@ -211,22 +216,66 @@ export const AbaTrofeus: React.FC<AbaTrofeusProps> = ({
               type="text"
               value={categoria}
               onChange={(e) => setCategoria(e.target.value)}
-              placeholder="Ex: Sub-17, Profissional, Sub-20..."
+              placeholder="Digite ou escolha uma categoria abaixo"
               className="w-full p-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
             />
-            {/* Sugestões rápidas */}
-            <div className="flex flex-wrap gap-1.5 mt-2">
-              {['SUB-15', 'SUB-16', 'SUB-17', 'Sub-20', 'Profissional'].map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCategoria(cat)}
-                  className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 text-slate-700 dark:text-slate-300 transition"
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
+            {categoriasDisponiveis.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {categoriasDisponiveis.map((cat) => {
+                  const selecionada = categoria.trim().toLowerCase() === cat.trim().toLowerCase();
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setCategoria(cat)}
+                      className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition cursor-pointer ${
+                        selecionada
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                          : 'bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* 2º CAMPEONATO */}
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
+              Campeonato
+            </label>
+            <input
+              type="text"
+              value={campeonato}
+              onChange={(e) => setCampeonato(e.target.value)}
+              placeholder="Digite ou escolha um campeonato abaixo"
+              className="w-full p-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+            />
+            {competicoesDisponiveis.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {competicoesDisponiveis.map((comp) => {
+                  const selecionada =
+                    normalizarNomeCompeticao(campeonato) === normalizarNomeCompeticao(comp);
+                  return (
+                    <button
+                      key={comp}
+                      type="button"
+                      onClick={() => setCampeonato(comp)}
+                      className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition cursor-pointer ${
+                        selecionada
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                          : 'bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {comp}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div>
