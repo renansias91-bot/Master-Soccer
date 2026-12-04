@@ -4,6 +4,7 @@ import { AlertCircle, FileText, Printer, RefreshCw, Share2, Shield, Users, X } f
 import { Atleta, AtletaEscalado, JogoAgenda } from '../types';
 import { formatarDataExibicao } from '../utils/dateUtils';
 import { obterIniciaisApelido } from '../utils/apelidoUtils';
+import { obterRgFormatadoAtleta } from '../utils/documentoUtils';
 import {
   detectarFormacaoDaEscalacao,
   FORMACOES_CAMPINHO,
@@ -51,7 +52,7 @@ function extrairAtletasDaEscalacaoParaSumula(
     .map((a) => ({
       id: a.id,
       nomeCompleto: (a.nomeCompleto || a.nome || '').trim(),
-      rg: (a.rg || '').trim(),
+      rg: obterRgFormatadoAtleta(a),
     }))
     .filter((item) => Boolean(item.nomeCompleto))
     .sort((a, b) => a.nomeCompleto.localeCompare(b.nomeCompleto, 'pt-BR', { sensitivity: 'base' }));
@@ -84,7 +85,7 @@ export const ModalSumulaArbitragem: React.FC<ModalSumulaArbitragemProps> = ({
       }, 40);
       return () => clearTimeout(timer);
     }
-  }, [isOpen, jogo?.id]);
+  }, [isOpen, jogo?.id, atletas]);
 
   if (!isOpen || !jogo) return null;
 

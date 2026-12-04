@@ -10,6 +10,7 @@ import {
   normalizarAlturaCm,
   normalizarPesoKg,
 } from './FormularioAtletaCadastro';
+import { formatarRg, obterRgFormatadoAtleta } from '../utils/documentoUtils';
 
 interface AtletaModalProps {
   isOpen: boolean;
@@ -59,7 +60,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
     if (atletaEditando) {
       setNome(atletaEditando.nome);
       setApelido(atletaEditando.apelido || '');
-      setRg(atletaEditando.rg || atletaEditando.documento || '');
+      setRg(obterRgFormatadoAtleta(atletaEditando));
       setCpf(atletaEditando.cpf || '');
       setCategoria(atletaEditando.categoria);
       setPosicao(atletaEditando.posicao);
@@ -73,7 +74,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
     } else if (dadosIniciais) {
       setNome(dadosIniciais.nome || '');
       setApelido(dadosIniciais.apelido || '');
-      setRg(dadosIniciais.rg || dadosIniciais.documento || '');
+      setRg(obterRgFormatadoAtleta(dadosIniciais));
       setCpf(dadosIniciais.cpf || '');
       setCategoria(
         dadosIniciais.categoria ||
@@ -128,7 +129,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
     }
 
     const nomeTrim = nome.trim();
-    const rgTrim = rg.trim();
+    const rgTrim = rg.trim() ? formatarRg(rg) : '';
     const cpfTrim = cpf.trim();
 
     const atletaSalvo: Atleta = {
@@ -144,7 +145,11 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
     };
 
     if (apelido.trim()) atletaSalvo.apelido = apelido.trim();
-    if (rgTrim) atletaSalvo.rg = rgTrim;
+    if (rgTrim) {
+      atletaSalvo.rg = rgTrim;
+    } else if (atletaEditando) {
+      atletaSalvo.rg = '';
+    }
     if (cpfTrim) atletaSalvo.cpf = cpfTrim;
     if (rgTrim || cpfTrim) atletaSalvo.documento = rgTrim || cpfTrim;
 
@@ -253,8 +258,10 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
               </label>
               <input
                 type="text"
+                inputMode="numeric"
+                maxLength={12}
                 value={rg}
-                onChange={(e) => setRg(e.target.value)}
+                onChange={(e) => setRg(formatarRg(e.target.value))}
                 placeholder="Ex: 12.345.678-9"
                 className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               />

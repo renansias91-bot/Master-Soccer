@@ -1050,9 +1050,6 @@ export default function App() {
   };
 
   const handleSalvarTrofeu = async (trofeu: Trofeu) => {
-    if (trofeu.categoria?.trim()) {
-      garantirCategoriaNoSistema(trofeu.categoria);
-    }
     if (trofeu.campeonato?.trim()) {
       await garantirCompeticaoNoFinanceiro(trofeu.campeonato, 'TODAS');
     }
@@ -1455,39 +1452,11 @@ export default function App() {
     return atletas;
   }, [tourAtivo, atletas]);
 
-  // FONTE ÚNICA DO SISTEMA (Painel Principal + Agenda + Troféus + Financeiro)
-  const categoriasSistema = React.useMemo(() => {
-    const mapa = new Map<string, string>();
-    const adicionar = (cat?: string) => {
-      const limpa = (cat || '').trim();
-      if (!limpa) return;
-      const chave = limpa.toLowerCase();
-      if (!mapa.has(chave)) {
-        mapa.set(chave, limpa);
-      }
-    };
-
-    categorias.forEach((c) => adicionar(c));
-    atletas.forEach((a) => adicionar(a.categoria));
-    jogos.forEach((j) => adicionar(j.categoria));
-
-    const extrairNum = (cat: string) => {
-      const m = cat.match(/\d+/);
-      return m ? parseInt(m[0], 10) : 999;
-    };
-
-    return Array.from(mapa.values()).sort((a, b) => {
-      const na = extrairNum(a);
-      const nb = extrairNum(b);
-      if (na !== nb) return na - nb;
-      return a.localeCompare(b, 'pt-BR');
-    });
-  }, [categorias, atletas, jogos]);
-
-  const competicoesSistema = React.useMemo(() => {
+  // LISTA 1 (CATÁLOGO COMPLETO PARA CADASTRAR NOVO JOGO): Financeiro + Jogos + Troféus salvos
+  const competicoesCatalogo = React.useMemo(() => {
     const mapa = new Map<string, { nome: string; count: number }>();
 
-    // 1. Prioriza nomes exatos dos jogos do Painel Principal / Agenda
+    // 1. Nomes dos jogos cadastrados na Agenda
     jogos.forEach((j) => {
       const nomeComp = (j.tipo || '').trim() || 'Amistoso';
       const chave = normalizarNomeCompeticao(nomeComp);
@@ -1499,7 +1468,7 @@ export default function App() {
       }
     });
 
-    // 2. Inclui competições cadastradas no Financeiro / Troféus que ainda não tenham jogo
+    // 2. Todas as competições do Financeiro / Troféus (inclui BS, LIGA METROPOLITANA, SPAT, etc.)
     competicoes.forEach((c) => {
       if (c.id === 'taxa-jogo-padrao') return;
       const nomeComp = (c.nome || '').trim();
@@ -1517,6 +1486,53 @@ export default function App() {
       })
       .map((item) => item.nome);
   }, [jogos, competicoes]);
+
+  // LISTA 2 (USADA / ATIVA): apenas categorias e competições com PELO MENOS 1 JOGO marcado na Agenda
+  const categoriasComJogos = React.useMemo(() => {
+    const mapa = new Map<string, string>();
+    jogos.forEach((j) => {
+      const limpa = (j.categoria || '').trim();
+      if (!limpa) return;
+      const chave = limpa.toLowerCase();
+      if (!mapa.has(chave)) {
+        mapa.set(chave, limpa);
+      }
+    });
+
+    const extrairNum = (cat: string) => {
+      const m = cat.match(/\d+/);
+      return m ? parseInt(m[0], 10) : 999;
+    };
+
+    return Array.from(mapa.values()).sort((a, b) => {
+      const na = extrairNum(a);
+      const nb = extrairNum(b);
+      if (na !== nb) return na - nb;
+      return a.localeCompare(b, 'pt-BR');
+    });
+  }, [jogos]);
+
+  const competicoesComJogos = React.useMemo(() => {
+    const mapa = new Map<string, { nome: string; count: number }>();
+
+    jogos.forEach((j) => {
+      const nomeComp = (j.tipo || '').trim() || 'Amistoso';
+      const chave = normalizarNomeCompeticao(nomeComp);
+      const atual = mapa.get(chave);
+      if (atual) {
+        atual.count += 1;
+      } else {
+        mapa.set(chave, { nome: nomeComp, count: 1 });
+      }
+    });
+
+    return Array.from(mapa.values())
+      .sort((a, b) => {
+        if (b.count !== a.count) return b.count - a.count;
+        return a.nome.localeCompare(b.nome, 'pt-BR');
+      })
+      .map((item) => item.nome);
+  }, [jogos]);
 
   const aplicarEstadoDoPasso = (tipo: TipoTourGuiado, idx: number) => {
     const passo = PASSOS_POR_TOUR[tipo]?.[idx];
@@ -2133,9 +2149,9 @@ export default function App() {
           <PainelGeral
             atletas={atletas}
             avaliacoes={avaliacoes}
-            categorias={categoriasSistema}
+            categorias={categoriasComJogos}
             jogos={jogos}
-            competicoesSistema={competicoesSistema}
+            competicoesSistema={competicoesComJogos}
             onNavegarPlantel={handleNavegarPlantel}
             onSelecionarAtleta={handleAbrirRelatorioAtleta}
             onNavegarJogo={handleNavegarJogoDoPainel}
@@ -2158,7 +2174,7 @@ export default function App() {
             jogos={jogosParaExibicao}
             atletas={atletasParaExibicao}
             avaliacoes={avaliacoes}
-            categorias={categoriasSistema}
+            categorias={categoriasComJogos}
             jogoFocarInfo={jogoFocarInfo}
             onLimparJogoFocar={() => setJogoFocarInfo(null)}
             onNovoJogo={handleAbrirNovoJogo}
@@ -2222,8 +2238,8 @@ export default function App() {
           style={{ display: abaAtiva === 'trofeus' ? 'block' : 'none' }}
         >
           <AbaTrofeus
-            categoriasDisponiveis={categoriasSistema}
-            competicoesDisponiveis={competicoesSistema}
+            categoriasDisponiveis={categoriasComJogos}
+            competicoesDisponiveis={competicoesComJogos}
             onSalvarTrofeu={handleSalvarTrofeu}
             onExcluirTrofeu={handleExcluirTrofeu}
           />
@@ -2240,7 +2256,7 @@ export default function App() {
             (financeiroDesbloqueado ? (
               <FinanceiroView
                 atletas={atletas}
-                categorias={categoriasSistema}
+                categorias={categorias}
                 competicoes={competicoes}
                 registrosFinanceiros={registrosFinanceiros}
                 onAtualizarCompeticoes={(novas) => setCompeticoes(novas)}
@@ -2407,10 +2423,10 @@ export default function App() {
           return handleSalvarJogo(novoJogo);
         }}
         jogoEditando={jogoEditando}
-        categoriasDisponiveis={categoriasSistema}
+        categoriasDisponiveis={categorias}
         categoriaPadrao={categoriaAtiva === 'TODAS' ? 'SUB-15' : categoriaAtiva}
         competicoesFinanceiro={competicoes}
-        competicoesSistema={competicoesSistema}
+        competicoesSistema={competicoesCatalogo}
       />
 
       {/* Modal de Atleta */}

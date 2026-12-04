@@ -4,6 +4,9 @@ import { Atleta, PernaDominante, PosicaoAtleta } from '../types';
 import { CATEGORIAS_PADRAO } from '../services/storage';
 import { firebaseService } from '../services/firebase';
 import { AjustarFotoModal } from './AjustarFotoModal';
+import { formatarRg } from '../utils/documentoUtils';
+
+export { formatarRg };
 
 export interface PosicaoOption {
   sigla: string;
@@ -244,7 +247,7 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
     }
 
     const nomeTrim = nomeCompleto.trim();
-    const rgTrim = rg.trim();
+    const rgTrim = rg.trim() ? formatarRg(rg) : '';
     const cpfTrim = cpf.trim();
 
     setSalvando(true);
@@ -362,9 +365,11 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
           <input
             id="campo-rg"
             type="text"
+            inputMode="numeric"
+            maxLength={12}
             placeholder="Ex: 12.345.678-9"
             value={rg}
-            onChange={(e) => setRg(e.target.value)}
+            onChange={(e) => setRg(formatarRg(e.target.value))}
             className="w-full min-h-[46px] px-4 py-2.5 text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
         </div>

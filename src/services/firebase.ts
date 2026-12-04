@@ -24,6 +24,7 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import { Atleta, AvaliacaoJogo, ItemCompeticaoTaxa, RegistroFinanceiroAtleta, JogoAgenda, TesteFisicoAtleta, CandidatoPeneira, PosicaoPeneira } from '../types';
 import { normalizarCompeticao, normalizarRegistroFinanceiro } from './storage';
 import { isAdmPrincipalEmail } from './financeiroAuth';
+import { formatarRg } from '../utils/documentoUtils';
 
 export enum OperationType {
   CREATE = 'create',
@@ -244,12 +245,17 @@ export const firebaseService = {
       status: atletaData.status || 'Ativo',
       dataCadastro: atletaData.dataCadastro || new Date().toISOString().split('T')[0],
       ...(atletaData.apelido && atletaData.apelido.trim() ? { apelido: atletaData.apelido.trim() } : {}),
-      ...(atletaData.rg && atletaData.rg.trim() ? { rg: atletaData.rg.trim() } : {}),
+      ...(atletaData.rg && atletaData.rg.trim() ? { rg: formatarRg(atletaData.rg) } : {}),
       ...(atletaData.cpf && atletaData.cpf.trim() ? { cpf: atletaData.cpf.trim() } : {}),
       ...(atletaData.documento && atletaData.documento.trim()
-        ? { documento: atletaData.documento.trim() }
+        ? {
+            documento:
+              atletaData.rg && atletaData.rg.trim()
+                ? formatarRg(atletaData.rg)
+                : atletaData.documento.trim(),
+          }
         : atletaData.rg && atletaData.rg.trim()
-        ? { documento: atletaData.rg.trim() }
+        ? { documento: formatarRg(atletaData.rg) }
         : atletaData.cpf && atletaData.cpf.trim()
         ? { documento: atletaData.cpf.trim() }
         : {}),
@@ -288,6 +294,10 @@ export const firebaseService = {
 
     if (typeof rest.fotoUrl === 'string' && rest.fotoUrl.trim().startsWith('data:image/')) {
       rest.fotoUrl = await this.uploadFotoAtleta(rest.fotoUrl.trim(), rest.nome);
+    }
+
+    if (typeof rest.rg === 'string') {
+      rest.rg = rest.rg.trim() ? formatarRg(rest.rg) : '';
     }
 
     const rawData = {
@@ -424,8 +434,8 @@ export const firebaseService = {
           nome: d.nome || '',
           nomeCompleto: d.nomeCompleto || '',
           apelido: d.apelido || '',
-          documento: d.documento || d.rg || d.cpf || '',
-          rg: d.rg || '',
+          documento: d.documento || (d.rg ? formatarRg(d.rg) : '') || d.cpf || '',
+          rg: d.rg ? formatarRg(d.rg) : '',
           cpf: d.cpf || '',
           categoria: d.categoria !== undefined && d.categoria !== null ? d.categoria : 'SUB-15',
           posicao: d.posicao !== undefined && d.posicao !== null ? d.posicao : 'Meio-Campista',
@@ -503,8 +513,8 @@ export const firebaseService = {
             nome: d.nome || '',
             nomeCompleto: d.nomeCompleto || '',
             apelido: d.apelido || '',
-            documento: d.documento || d.rg || d.cpf || '',
-            rg: d.rg || '',
+            documento: d.documento || (d.rg ? formatarRg(d.rg) : '') || d.cpf || '',
+            rg: d.rg ? formatarRg(d.rg) : '',
             cpf: d.cpf || '',
             categoria: d.categoria !== undefined && d.categoria !== null ? d.categoria : 'SUB-15',
             posicao: d.posicao !== undefined && d.posicao !== null ? d.posicao : 'Meio-Campista',

@@ -303,17 +303,40 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
     });
   };
 
-  // Categorias disponíveis para o Filtro 1 (TODAS + categorias dinâmicas dos jogos e atletas)
+  // Categorias disponíveis para o Filtro 1 (TODAS + apenas categorias com >= 1 jogo marcado)
   const categoriasFiltroLista = useMemo<string[]>(() => {
-    const catsSet = new Set<string>();
+    const mapa = new Map<string, string>();
     jogos.forEach((j) => {
-      if (j.categoria) catsSet.add(j.categoria);
+      const limpa = (j.categoria || '').trim();
+      if (!limpa) return;
+      const chave = limpa.toLowerCase();
+      if (!mapa.has(chave)) {
+        mapa.set(chave, limpa);
+      }
     });
-    categorias.forEach((c) => {
-      if (c) catsSet.add(c);
+
+    const extrairNum = (cat: string) => {
+      const m = cat.match(/\d+/);
+      return m ? parseInt(m[0], 10) : 999;
+    };
+
+    return Array.from(mapa.values()).sort((a, b) => {
+      const na = extrairNum(a);
+      const nb = extrairNum(b);
+      if (na !== nb) return na - nb;
+      return a.localeCompare(b, 'pt-BR');
     });
-    return Array.from(catsSet).sort();
-  }, [jogos, categorias]);
+  }, [jogos]);
+
+  useEffect(() => {
+    if (categoriaFiltro === 'TODAS') return;
+    const existe = categoriasFiltroLista.some(
+      (c) => c.trim().toLowerCase() === categoriaFiltro.trim().toLowerCase()
+    );
+    if (!existe) {
+      setCategoriaFiltro('TODAS');
+    }
+  }, [categoriaFiltro, categoriasFiltroLista]);
 
   // Jogos da categoria selecionada (para contagem e extração de competições)
   const jogosDaCategoria = useMemo(() => {

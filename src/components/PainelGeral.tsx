@@ -158,7 +158,7 @@ export const PainelGeral: React.FC<PainelGeralProps> = ({
     return storageService.getJogosAgenda();
   }, [jogosProps]);
 
-  // Lista dinâmica de categorias: GERAL + categorias oficiais e ativas do sistema
+  // Lista dinâmica de categorias: GERAL + apenas categorias com pelo menos 1 jogo marcado
   const todasCategorias = useMemo(() => {
     const mapaCats = new Map<string, string>();
     const registrar = (cat?: string) => {
@@ -170,25 +170,27 @@ export const PainelGeral: React.FC<PainelGeralProps> = ({
       }
     };
 
-    categorias.forEach((c) => registrar(c));
-    atletas.forEach((a) => registrar(a.categoria));
     listaJogos.forEach((j) => registrar(j.categoria));
+    if (mapaCats.size === 0) {
+      categorias.forEach((c) => registrar(c));
+    }
 
-    const arr = Array.from(mapaCats.values());
-    const prioridade: Record<string, number> = {
-      'SUB-15': 1,
-      'SUB-16': 2,
-      'SUB-17': 3,
-      'Sub-20': 4,
-      'SUB-20': 4,
-      Profissional: 5,
+    const extrairNum = (cat: string) => {
+      const m = cat.match(/\d+/);
+      return m ? parseInt(m[0], 10) : 999;
     };
-    arr.sort((a, b) => (prioridade[a] || 99) - (prioridade[b] || 99));
+
+    const arr = Array.from(mapaCats.values()).sort((a, b) => {
+      const na = extrairNum(a);
+      const nb = extrairNum(b);
+      if (na !== nb) return na - nb;
+      return a.localeCompare(b, 'pt-BR');
+    });
 
     return ['GERAL', ...arr];
-  }, [categorias, atletas, listaJogos]);
+  }, [categorias, listaJogos]);
 
-  // Lista dinâmica de competições existentes (mesma fonte única de Painel, Agenda, Troféus e Financeiro)
+  // Lista dinâmica de competições existentes (somente competições com >= 1 jogo na Agenda)
   const todasCompeticoes = useMemo(() => {
     if (competicoesSistema) {
       return ['Todas', ...competicoesSistema];
@@ -207,6 +209,13 @@ export const PainelGeral: React.FC<PainelGeralProps> = ({
       .map(([nome]) => nome);
     return ['Todas', ...arr];
   }, [competicoesSistema, listaJogos]);
+
+  // Se todos os jogos da categoria selecionada forem apagados, volta para GERAL
+  useEffect(() => {
+    if (categoriaAtiva !== 'GERAL' && !todasCategorias.includes(categoriaAtiva)) {
+      setCategoriaAtiva('GERAL');
+    }
+  }, [categoriaAtiva, todasCategorias]);
 
   // Se o último jogo de uma competição selecionada foi apagado, volta automaticamente para 'Todas'
   useEffect(() => {

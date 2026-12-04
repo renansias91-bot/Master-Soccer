@@ -58,6 +58,7 @@ import {
   formatarCpf,
   formatarTelefone,
 } from './FormularioAtletaCadastro';
+import { formatarRg, obterRgFormatadoAtleta } from '../utils/documentoUtils';
 
 interface GestaoAtletasViewProps {
   atletas: Atleta[];
@@ -316,7 +317,10 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
       // Inicializa dados de edição se não existirem
       const at = atletas.find((a) => a.id === atletaId);
       if (at && !dadosEdicao[atletaId]) {
-        setDadosEdicao((prev) => ({ ...prev, [atletaId]: { ...at } }));
+        setDadosEdicao((prev) => ({
+          ...prev,
+          [atletaId]: { ...at, rg: obterRgFormatadoAtleta(at) },
+        }));
       }
     }
   };
@@ -686,14 +690,18 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
       return;
     }
 
-    const rgLimpo = (atletaEditado.rg ?? atletaEditado.documento ?? '').trim();
+    const rgBruto =
+      atletaEditado.rg !== undefined
+        ? atletaEditado.rg
+        : obterRgFormatadoAtleta(atletaEditado);
+    const rgLimpo = rgBruto.trim() ? formatarRg(rgBruto) : '';
     const cpfLimpo = (atletaEditado.cpf ?? '').trim();
     const fotoLimpa = (atletaEditado.fotoUrl ?? '').trim();
     const payload: Atleta = {
       ...atletaEditado,
       nome: atletaEditado.nome.trim(),
       nomeCompleto: atletaEditado.nome.trim(),
-      rg: rgLimpo || undefined,
+      rg: rgLimpo,
       cpf: cpfLimpo || undefined,
       documento: rgLimpo || cpfLimpo || undefined,
       fotoUrl: fotoLimpa,
@@ -1298,7 +1306,15 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
                               setMiniAbaAtiva((prev) => ({ ...prev, [atleta.id]: 'editar' }));
                               setErroFotoEdicao(null);
                               setDadosEdicao((prev) =>
-                                prev[atleta.id] ? prev : { ...prev, [atleta.id]: { ...atleta } }
+                                prev[atleta.id]
+                                  ? prev
+                                  : {
+                                      ...prev,
+                                      [atleta.id]: {
+                                        ...atleta,
+                                        rg: obterRgFormatadoAtleta(atleta),
+                                      },
+                                    }
                               );
                             }}
                             className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
@@ -1720,18 +1736,25 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
                                 </label>
                                 <input
                                   type="text"
+                                  inputMode="numeric"
+                                  maxLength={12}
                                   placeholder="Ex: 12.345.678-9"
-                                  value={dadosEdit.rg ?? dadosEdit.documento ?? ''}
-                                  onChange={(e) =>
+                                  value={
+                                    dadosEdit.rg !== undefined
+                                      ? formatarRg(dadosEdit.rg)
+                                      : obterRgFormatadoAtleta(dadosEdit)
+                                  }
+                                  onChange={(e) => {
+                                    const rgFormatado = formatarRg(e.target.value);
                                     setDadosEdicao((prev) => ({
                                       ...prev,
                                       [atleta.id]: {
                                         ...dadosEdit,
-                                        rg: e.target.value,
-                                        documento: e.target.value,
+                                        rg: rgFormatado,
+                                        documento: rgFormatado || (dadosEdit.cpf ?? ''),
                                       },
-                                    }))
-                                  }
+                                    }));
+                                  }}
                                   className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl"
                                 />
                               </div>
