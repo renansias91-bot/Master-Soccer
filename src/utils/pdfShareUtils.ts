@@ -8,11 +8,13 @@ export interface CompartilharPdfOpcoes {
   texto?: string;
   paginaUnicaA4?: boolean;
   estiloSumulaA4?: boolean;
+  orientation?: 'portrait' | 'landscape';
 }
 
 export interface GerarPdfOpcoes {
   paginaUnicaA4?: boolean;
   estiloSumulaA4?: boolean;
+  orientation?: 'portrait' | 'landscape';
 }
 
 export interface ResultadoCompartilhamento {
@@ -341,7 +343,7 @@ export async function gerarPdfBlobDeElemento(
   elemento: HTMLElement,
   opcoes: GerarPdfOpcoes = {}
 ): Promise<Blob> {
-  const { paginaUnicaA4 = false, estiloSumulaA4 = false } = opcoes;
+  const { paginaUnicaA4 = false, estiloSumulaA4 = false, orientation = 'portrait' } = opcoes;
   const tempId = elemento.id || `pdf-target-${Date.now()}`;
   const hadId = Boolean(elemento.id);
   if (!hadId) {
@@ -542,11 +544,12 @@ export async function gerarPdfBlobDeElemento(
 
     const imgData = canvas.toDataURL('image/jpeg', 0.9);
 
-    const pdfWidth = 210;
-    const pdfHeight = 297;
+    const ehLandscape = orientation === 'landscape';
+    const pdfWidth = ehLandscape ? 297 : 210;
+    const pdfHeight = ehLandscape ? 210 : 297;
 
     const pdf = new jsPDF({
-      orientation: 'portrait',
+      orientation: ehLandscape ? 'landscape' : 'portrait',
       unit: 'mm',
       format: 'a4',
       compress: true,
@@ -655,6 +658,7 @@ export async function compartilharDocumentoPdf({
   texto = 'Documento Master Soccer RJ',
   paginaUnicaA4 = false,
   estiloSumulaA4 = false,
+  orientation = 'portrait',
 }: CompartilharPdfOpcoes): Promise<ResultadoCompartilhamento> {
   if (!navegadorSuportaCompartilharArquivoPdf()) {
     return {
@@ -668,6 +672,7 @@ export async function compartilharDocumentoPdf({
     const pdfBlob = await gerarPdfBlobDeElemento(elemento, {
       paginaUnicaA4,
       estiloSumulaA4,
+      orientation,
     });
     const arquivoPDF = new File([pdfBlob], nomeArquivo, {
       type: 'application/pdf',

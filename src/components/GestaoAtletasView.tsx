@@ -156,6 +156,27 @@ function formatarDataPlanilha(val: any): string {
   return str;
 }
 
+function obterDoisPrimeirosNomes(atleta: Pick<Atleta, 'nome' | 'nomeCompleto'>): string {
+  const bruto = (atleta.nomeCompleto || atleta.nome || '').trim().replace(/\s+/g, ' ');
+  if (!bruto) return '';
+  return bruto.split(' ').slice(0, 2).join(' ');
+}
+
+function abreviarPosicao(pos?: string): string {
+  const p = (pos || '').trim().toLowerCase();
+  if (!p) return '-';
+  if (p === 'goleiro' || p === 'gol') return 'GOL';
+  if (p === 'lateral direito' || p === 'ld') return 'LD';
+  if (p === 'lateral esquerdo' || p === 'le') return 'LE';
+  if (p === 'zagueiro' || p === 'zag') return 'ZAG';
+  if (p === 'volante' || p === 'vol') return 'VOL';
+  if (p === 'meio-campista' || p === 'mei' || p === 'mc' || p === 'meia') return 'MEI';
+  if (p === 'centroavante' || p === 'atacante' || p === 'ata' || p === 'ca') return 'ATA';
+  if (p === 'ponta direita' || p === 'pd') return 'PD';
+  if (p === 'ponta esquerda' || p === 'pe') return 'PE';
+  return (pos || '').trim().slice(0, 4).toUpperCase();
+}
+
 export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
   atletas,
   avaliacoes,
@@ -228,6 +249,30 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
     setArquivoProntoDoc(null);
   }, [documentoImpressao]);
 
+  useEffect(() => {
+    const idStyle = 'master-print-landscape-style';
+    const existing = document.getElementById(idStyle);
+    if (documentoImpressao?.tipo === 'estatistica_categoria') {
+      const styleEl = existing || document.createElement('style');
+      styleEl.id = idStyle;
+      styleEl.textContent = `
+        @media print {
+          @page {
+            size: A4 landscape;
+            margin: 8mm;
+          }
+        }
+      `;
+      if (!existing) {
+        document.head.appendChild(styleEl);
+      }
+      return () => {
+        styleEl.remove();
+      };
+    }
+    if (existing) existing.remove();
+  }, [documentoImpressao?.tipo]);
+
   // 8. ESTADO DE EDIÇÃO INLINE DO ATLETA (na aba Editar Dados do card expandido)
   const [dadosEdicao, setDadosEdicao] = useState<Record<string, Atleta>>({});
   const [selecaoOrigemFotoAtletaId, setSelecaoOrigemFotoAtletaId] = useState<string | null>(null);
@@ -262,12 +307,13 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
       list = list.filter((a) => a.categoria === filtroCategoria);
     }
 
-    // Filtro por busca de nome ou apelido
+    // Filtro por busca de nome ou posição
     if (busca.trim()) {
-      const b = busca.toLowerCase();
+      const b = busca.trim().toLowerCase();
       list = list.filter(
         (a) =>
           a.nome.toLowerCase().includes(b) ||
+          (a.nomeCompleto && a.nomeCompleto.toLowerCase().includes(b)) ||
           (a.apelido && a.apelido.toLowerCase().includes(b)) ||
           a.posicao.toLowerCase().includes(b)
       );
@@ -278,6 +324,22 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
 
     return list;
   }, [atletas, filtroCategoria, busca]);
+
+  const obterAtletasFiltradosParaImpressao = (cat: string): Atleta[] => {
+    const termo = busca.trim().toLowerCase();
+    return atletas
+      .filter((a) => (cat === 'GERAL' ? true : a.categoria === cat))
+      .filter((a) => {
+        if (!termo) return true;
+        return (
+          a.nome.toLowerCase().includes(termo) ||
+          Boolean(a.nomeCompleto && a.nomeCompleto.toLowerCase().includes(termo)) ||
+          Boolean(a.apelido && a.apelido.toLowerCase().includes(termo)) ||
+          a.posicao.toLowerCase().includes(termo)
+        );
+      })
+      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  };
 
   // Estatísticas calculadas por atleta
   const calcularEstatisticasAtleta = (atletaId: string) => {
@@ -811,72 +873,104 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
     });
   };
 
-  // 3. Imprimir Estatística de TODA a Categoria (Ordem A-Z)
+  // 3. Imprimir Estatística de TODA a Categoria / Filtro (Ordem A-Z, Paisagem, 11 colunas na largura)
   const handleImprimirEstatisticaCategoria = (cat: string) => {
-    const atletasDaCat = atletas
-      .filter((a) => (cat === 'GERAL' ? true : a.categoria === cat))
-      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    const atletasDaCat = obterAtletasFiltradosParaImpressao(cat);
+    const filtroTexto = busca.trim();
 
     setDocumentoImpressao({
       tipo: 'estatistica_categoria',
-      titulo: `Relatório Consolidado de Estatísticas · Categoria ${cat}`,
-      subtitulo: `${atletasDaCat.length} atletas cadastrados · Ordenados de A a Z`,
+      titulo: filtroTexto
+        ? `Relatório Consolidado de Estatísticas · Categoria ${cat} · Filtro: "${filtroTexto}"`
+        : `Relatório Consolidado de Estatísticas · Categoria ${cat}`,
+      subtitulo: filtroTexto
+        ? `${atletasDaCat.length} atleta${atletasDaCat.length === 1 ? '' : 's'} filtrado${atletasDaCat.length === 1 ? '' : 's'} · Ordenados de A a Z`
+        : `${atletasDaCat.length} atleta${atletasDaCat.length === 1 ? '' : 's'} · Ordenados de A a Z`,
       categoria: cat,
       conteudoHtml: (
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left border-collapse border border-slate-300">
+        <div className="w-full">
+          <table
+            id="tabela-estatistica-categoria"
+            style={{ width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse' }}
+            className="w-full text-[9px] sm:text-xs text-left border border-slate-300"
+          >
+            <colgroup>
+              <col style={{ width: '5%' }} />
+              <col style={{ width: '26%' }} />
+              <col style={{ width: '8%' }} />
+              <col style={{ width: '12%' }} />
+              <col style={{ width: '6%' }} />
+              <col style={{ width: '8%' }} />
+              <col style={{ width: '9%' }} />
+              <col style={{ width: '6%' }} />
+              <col style={{ width: '6%' }} />
+              <col style={{ width: '7%' }} />
+              <col style={{ width: '7%' }} />
+            </colgroup>
             <thead>
               <tr className="bg-slate-100 text-slate-800 font-bold border-b border-slate-300">
-                <th className="p-2.5 border-r border-slate-300">#</th>
-                <th className="p-2.5 border-r border-slate-300">Atleta</th>
-                <th className="p-2.5 border-r border-slate-300">Posição</th>
-                <th className="p-2.5 border-r border-slate-300">Cat.</th>
-                <th className="p-2.5 text-center border-r border-slate-300">Jogos</th>
-                <th className="p-2.5 text-center border-r border-slate-300">Média</th>
-                <th className="p-2.5 text-center border-r border-slate-300">Minutos</th>
-                <th className="p-2.5 text-center border-r border-slate-300">Gols</th>
-                <th className="p-2.5 text-center border-r border-slate-300">Assist.</th>
-                <th className="p-2.5 text-center border-r border-slate-300">Amarelos</th>
-                <th className="p-2.5 text-center">Vermelhos</th>
+                <th className="py-1.5 px-0.5 sm:px-1.5 text-center border-r border-slate-300">#</th>
+                <th className="py-1.5 px-1 sm:px-2 border-r border-slate-300">Atleta</th>
+                <th className="py-1.5 px-0.5 sm:px-1 text-center border-r border-slate-300">Pos.</th>
+                <th className="py-1.5 px-0.5 sm:px-1 text-center border-r border-slate-300">Cat.</th>
+                <th className="py-1.5 px-0.5 sm:px-1 text-center border-r border-slate-300">J</th>
+                <th className="py-1.5 px-0.5 sm:px-1 text-center border-r border-slate-300">Méd.</th>
+                <th className="py-1.5 px-0.5 sm:px-1 text-center border-r border-slate-300">Min.</th>
+                <th className="py-1.5 px-0.5 sm:px-1 text-center border-r border-slate-300">G</th>
+                <th className="py-1.5 px-0.5 sm:px-1 text-center border-r border-slate-300">A</th>
+                <th className="py-1.5 px-0.5 sm:px-1 text-center border-r border-slate-300">CA</th>
+                <th className="py-1.5 px-0.5 sm:px-1 text-center">CV</th>
               </tr>
             </thead>
             <tbody>
-              {atletasDaCat.map((atl, idx) => {
-                const s = calcularEstatisticasAtleta(atl.id);
-                return (
-                  <tr key={atl.id} className="border-b border-slate-200 hover:bg-slate-50">
-                    <td className="p-2 text-slate-400 font-mono border-r border-slate-200">
-                      {idx + 1}
-                    </td>
-                    <td className="p-2 font-bold text-slate-900 border-r border-slate-200">
-                      {atl.nome} {atl.apelido ? `(${atl.apelido})` : ''}
-                    </td>
-                    <td className="p-2 text-slate-700 border-r border-slate-200">{atl.posicao}</td>
-                    <td className="p-2 font-bold text-slate-700 border-r border-slate-200">
-                      {atl.categoria}
-                    </td>
-                    <td className="p-2 text-center font-bold text-slate-900 border-r border-slate-200">
-                      {s.totalJogos}
-                    </td>
-                    <td className="p-2 text-center font-extrabold text-blue-700 border-r border-slate-200">
-                      {s.mediaNotas > 0 ? s.mediaNotas.toFixed(1) : '-'}
-                    </td>
-                    <td className="p-2 text-center text-slate-700 border-r border-slate-200">
-                      {s.minutagemTotal}
-                    </td>
-                    <td className="p-2 text-center font-bold text-emerald-700 border-r border-slate-200">
-                      {s.golsTotal}
-                    </td>
-                    <td className="p-2 text-center text-slate-700 border-r border-slate-200">
-                      {s.assistenciasTotal}
-                    </td>
-                    <td className="p-2 text-center text-amber-700 border-r border-slate-200">
-                      {s.amarelosTotal}
-                    </td>
-                    <td className="p-2 text-center text-red-700">{s.vermelhosTotal}</td>
-                  </tr>
-                );
-              })}
+              {atletasDaCat.length === 0 ? (
+                <tr>
+                  <td colSpan={11} className="py-6 px-3 text-center text-xs text-slate-500 italic">
+                    Nenhum atleta encontrado para os filtros aplicados.
+                  </td>
+                </tr>
+              ) : (
+                atletasDaCat.map((atl, idx) => {
+                  const s = calcularEstatisticasAtleta(atl.id);
+                  return (
+                    <tr key={atl.id} className="border-b border-slate-200 hover:bg-slate-50">
+                      <td className="py-1.5 px-0.5 sm:px-1.5 text-center text-slate-500 font-mono border-r border-slate-200">
+                        {idx + 1}
+                      </td>
+                      <td className="py-1.5 px-1 sm:px-2 font-bold text-slate-900 border-r border-slate-200 leading-tight break-words">
+                        {obterDoisPrimeirosNomes(atl)}
+                      </td>
+                      <td className="py-1.5 px-0.5 sm:px-1 text-center font-bold text-slate-700 border-r border-slate-200 whitespace-nowrap">
+                        {abreviarPosicao(atl.posicao)}
+                      </td>
+                      <td className="py-1.5 px-0.5 sm:px-1 text-center font-bold text-slate-700 border-r border-slate-200 whitespace-nowrap">
+                        {atl.categoria}
+                      </td>
+                      <td className="py-1.5 px-0.5 sm:px-1 text-center font-bold text-slate-900 border-r border-slate-200">
+                        {s.totalJogos}
+                      </td>
+                      <td className="py-1.5 px-0.5 sm:px-1 text-center font-extrabold text-blue-700 border-r border-slate-200">
+                        {s.mediaNotas > 0 ? s.mediaNotas.toFixed(1) : '-'}
+                      </td>
+                      <td className="py-1.5 px-0.5 sm:px-1 text-center text-slate-700 border-r border-slate-200">
+                        {s.minutagemTotal}
+                      </td>
+                      <td className="py-1.5 px-0.5 sm:px-1 text-center font-bold text-emerald-700 border-r border-slate-200">
+                        {s.golsTotal}
+                      </td>
+                      <td className="py-1.5 px-0.5 sm:px-1 text-center text-slate-700 border-r border-slate-200">
+                        {s.assistenciasTotal}
+                      </td>
+                      <td className="py-1.5 px-0.5 sm:px-1 text-center text-amber-700 border-r border-slate-200">
+                        {s.amarelosTotal}
+                      </td>
+                      <td className="py-1.5 px-0.5 sm:px-1 text-center text-red-700">
+                        {s.vermelhosTotal}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
@@ -884,56 +978,64 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
     });
   };
 
-  // 4. Imprimir Histórico de TODA a Categoria (Ordem A-Z)
+  // 4. Imprimir Histórico de TODA a Categoria / Filtro (Ordem A-Z, layout original, só 2 primeiros nomes)
   const handleImprimirHistoricoCategoria = (cat: string) => {
-    const atletasDaCat = atletas
-      .filter((a) => (cat === 'GERAL' ? true : a.categoria === cat))
-      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    const atletasDaCat = obterAtletasFiltradosParaImpressao(cat);
+    const filtroTexto = busca.trim();
 
     setDocumentoImpressao({
       tipo: 'historico_categoria',
-      titulo: `Histórico Geral de Partidas · Categoria ${cat}`,
-      subtitulo: `${atletasDaCat.length} atletas analisados · Ordenados de A a Z`,
+      titulo: filtroTexto
+        ? `Histórico Geral de Partidas · Categoria ${cat} · Filtro: "${filtroTexto}"`
+        : `Histórico Geral de Partidas · Categoria ${cat}`,
+      subtitulo: filtroTexto
+        ? `${atletasDaCat.length} atleta${atletasDaCat.length === 1 ? '' : 's'} filtrado${atletasDaCat.length === 1 ? '' : 's'} · Ordenados de A a Z`
+        : `${atletasDaCat.length} atleta${atletasDaCat.length === 1 ? '' : 's'} analisado${atletasDaCat.length === 1 ? '' : 's'} · Ordenados de A a Z`,
       categoria: cat,
       conteudoHtml: (
-        <div className="space-y-6">
-          {atletasDaCat.map((atl, idx) => {
-            const s = calcularEstatisticasAtleta(atl.id);
-            return (
-              <div key={atl.id} className="border-b border-slate-300 pb-4">
-                <div className="flex items-center justify-between mb-2">
-                  <h4 className="text-sm font-black text-slate-900">
-                    {idx + 1}. {atl.nome} {atl.apelido ? `(${atl.apelido})` : ''} — {atl.posicao} (
-                    {atl.categoria})
-                  </h4>
-                  <span className="text-xs text-slate-500 font-bold">
-                    {s.avaliacoes.length} jogos disputados
-                  </span>
-                </div>
-                {s.avaliacoes.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic pl-3">
-                    Nenhuma partida registrada até o momento.
-                  </p>
-                ) : (
-                  <div className="space-y-1.5 pl-3">
-                    {s.avaliacoes.map((av, avIdx) => (
-                      <div
-                        key={av.id || avIdx}
-                        className="text-xs text-slate-700 font-mono py-1 border-l-2 border-blue-500 pl-2.5"
-                      >
-                        <b>{formatarDataExibicao(av.dataJogo)}</b> - {av.competicao || 'Jogo'} -{' '}
-                        {av.adversario} {av.resultado ? `(${av.resultado})` : ''} | Nota:{' '}
-                        <b>{av.notaGeral?.toFixed(1) || '0.0'}</b> | Gol: {av.gols || 0} | Assist:{' '}
-                        {av.assistencias || 0} | Cartão:{' '}
-                        {av.cartaoVermelho ? 'Vermelho' : av.cartoesAmarelos ? 'Amarelo' : 'Nenhum'}{' '}
-                        | {av.minutosJogados || 0} min
-                      </div>
-                    ))}
+        <div className="space-y-6 historico-categoria-lista">
+          {atletasDaCat.length === 0 ? (
+            <p className="text-sm text-slate-500 py-6 text-center border border-dashed rounded-lg">
+              Nenhum atleta encontrado para os filtros aplicados.
+            </p>
+          ) : (
+            atletasDaCat.map((atl, idx) => {
+              const s = calcularEstatisticasAtleta(atl.id);
+              return (
+                <div key={atl.id} className="border-b border-slate-300 pb-4">
+                  <div className="flex items-center justify-between mb-2 historico-atleta-cabecalho">
+                    <h4 className="text-sm font-black text-slate-900">
+                      {idx + 1}. {obterDoisPrimeirosNomes(atl)} — {atl.posicao} ({atl.categoria})
+                    </h4>
+                    <span className="text-xs text-slate-500 font-bold">
+                      {s.avaliacoes.length} jogos disputados
+                    </span>
                   </div>
-                )}
-              </div>
-            );
-          })}
+                  {s.avaliacoes.length === 0 ? (
+                    <p className="text-xs text-slate-400 italic pl-3">
+                      Nenhuma partida registrada até o momento.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5 pl-3">
+                      {s.avaliacoes.map((av, avIdx) => (
+                        <div
+                          key={av.id || avIdx}
+                          className="text-xs text-slate-700 font-mono py-1 border-l-2 border-blue-500 pl-2.5 historico-jogo-item"
+                        >
+                          <b>{formatarDataExibicao(av.dataJogo)}</b> - {av.competicao || 'Jogo'} -{' '}
+                          {av.adversario} {av.resultado ? `(${av.resultado})` : ''} | Nota:{' '}
+                          <b>{av.notaGeral?.toFixed(1) || '0.0'}</b> | Gol: {av.gols || 0} | Assist:{' '}
+                          {av.assistencias || 0} | Cartão:{' '}
+                          {av.cartaoVermelho ? 'Vermelho' : av.cartoesAmarelos ? 'Amarelo' : 'Nenhum'}{' '}
+                          | {av.minutosJogados || 0} min
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
       ),
     });
@@ -1008,6 +1110,8 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
         nomeArquivo,
         titulo,
         texto,
+        orientation:
+          documentoImpressao.tipo === 'estatistica_categoria' ? 'landscape' : 'portrait',
       });
 
       if (!res.sucesso) {
@@ -2476,145 +2580,157 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
       {/* ========================================================= */}
       {/* MODAL DE IMPRESSÃO / VISUALIZAÇÃO DE DOCUMENTO OFICIAL */}
       {/* ========================================================= */}
-      {documentoImpressao && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 animate-in fade-in">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-            {/* Topo do Modal */}
-            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-800/60">
-              <div className="flex items-center gap-3">
-                <MasterSoccerEscudo size={36} />
-                <div>
-                  <h3 className="text-base font-black text-slate-900 dark:text-white uppercase tracking-tight">
-                    Documento de Impressão
-                  </h3>
-                  <p className="text-xs text-slate-500">{documentoImpressao.titulo}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setDocumentoImpressao(null);
-                  setErroShareDoc(null);
-                  setArquivoProntoDoc(null);
-                }}
-                className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-xl"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Conteúdo Imprimível */}
+      {documentoImpressao &&
+        createPortal(
+          <div className="print-modal-root fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-6 animate-in fade-in">
             <div
-              ref={documentoRef}
-              id="printable-document"
-              style={{ backgroundColor: '#ffffff', color: '#0f172a' }}
-              className="p-6 sm:p-8 overflow-y-auto space-y-6 flex-1 bg-white text-slate-900"
+              className={`print-modal-card bg-white dark:bg-slate-900 rounded-3xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden ${
+                documentoImpressao.tipo === 'estatistica_categoria' ? 'max-w-5xl' : 'max-w-3xl'
+              }`}
             >
-              {/* Cabeçalho Oficial do Documento com Parceria */}
-              <CabecalhoParceriaDocumento
-                logoSize={48}
-                tituloDocumento="Relatório Técnico Oficial"
-                subtituloDocumento="Categorias de Base · Documento Oficial"
-                infoDireita={
-                  <div className="text-right text-xs text-slate-500">
-                    <div>Data de Emissão: {new Date().toLocaleDateString('pt-BR')}</div>
-                    <div className="font-bold text-slate-700">Sistema Base FC</div>
+              {/* Topo do Modal (oculto na impressão) */}
+              <div className="no-print p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-800/60 shrink-0">
+                <div className="flex items-center gap-3">
+                  <MasterSoccerEscudo size={36} />
+                  <div>
+                    <h3 className="text-base font-black text-slate-900 dark:text-white uppercase tracking-tight">
+                      Documento de Impressão
+                    </h3>
+                    <p className="text-xs text-slate-500">{documentoImpressao.titulo}</p>
                   </div>
-                }
-              />
-
-              {/* Título do Relatório */}
-              <div>
-                <h3 className="text-lg font-black text-slate-950 uppercase tracking-tight">
-                  {documentoImpressao.titulo}
-                </h3>
-                {documentoImpressao.subtitulo && (
-                  <p className="text-xs font-bold text-slate-600 mt-0.5">
-                    {documentoImpressao.subtitulo}
-                  </p>
-                )}
-              </div>
-
-              {/* Conteúdo Dinâmico */}
-              {documentoImpressao.conteudoHtml}
-
-              {/* Rodapé do Documento */}
-              <div className="pt-8 border-t border-slate-300 text-[11px] text-slate-500 flex items-center justify-between">
-                <span>Master Soccer RJ · Gestão e Monitoramento de Atletas</span>
-                <span>Página 1 de 1</span>
-              </div>
-            </div>
-
-            {/* Aviso de Compartilhamento (quando navegador não suporta ou precisa de 2º toque) */}
-            {erroShareDoc && (
-              <div className="no-print px-4 py-2.5 bg-amber-50 dark:bg-amber-950/60 border-t border-amber-200 dark:border-amber-800 flex items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200 shrink-0">
-                <div className="flex items-center gap-2 font-bold">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>{erroShareDoc}</span>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setErroShareDoc(null)}
-                  className="p-1 text-amber-700 hover:text-amber-950 dark:text-amber-300 cursor-pointer"
-                  aria-label="Fechar aviso"
+                  onClick={() => {
+                    setDocumentoImpressao(null);
+                    setErroShareDoc(null);
+                    setArquivoProntoDoc(null);
+                  }}
+                  className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-xl"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-5 h-5" />
                 </button>
               </div>
-            )}
 
-            {/* Rodapé com Botão Fechar, Compartilhar e Imprimir */}
-            <div className="no-print p-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2.5 bg-slate-50 dark:bg-slate-800/60 flex-wrap">
-              <button
-                type="button"
-                onClick={() => {
-                  setDocumentoImpressao(null);
-                  setErroShareDoc(null);
-                  setArquivoProntoDoc(null);
-                }}
-                className="px-4 py-2.5 text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition cursor-pointer"
-              >
-                Fechar
-              </button>
+              {/* Conteúdo Imprimível (rolável na tela, altura automática na impressão) */}
+              <div className="print-modal-scroll overflow-y-auto flex-1 bg-white">
+                <div
+                  ref={documentoRef}
+                  id="printable-document"
+                  style={{ backgroundColor: '#ffffff', color: '#0f172a' }}
+                  className={`bg-white text-slate-900 space-y-5 ${
+                    documentoImpressao.tipo === 'estatistica_categoria'
+                      ? 'p-3 sm:p-6'
+                      : 'p-5 sm:p-8'
+                  }`}
+                >
+                  {/* Cabeçalho Oficial do Documento com Parceria (somente 1x no topo) */}
+                  <CabecalhoParceriaDocumento
+                    logoSize={48}
+                    tituloDocumento="Relatório Técnico Oficial"
+                    subtituloDocumento="Categorias de Base · Documento Oficial"
+                    infoDireita={
+                      <div className="text-right text-xs text-slate-500">
+                        <div>Data de Emissão: {new Date().toLocaleDateString('pt-BR')}</div>
+                        <div className="font-bold text-slate-700">Sistema Base FC</div>
+                      </div>
+                    }
+                  />
 
-              <button
-                type="button"
-                disabled={compartilhando}
-                onClick={handleCompartilharDocumento}
-                className="px-5 py-2.5 rounded-xl text-xs font-black text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 shadow-md flex items-center gap-2 cursor-pointer transition disabled:opacity-50"
-                style={{ backgroundColor: '#059669' }}
-              >
-                {compartilhando ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin text-white" />
-                    <span>Gerando PDF...</span>
-                  </>
-                ) : arquivoProntoDoc ? (
-                  <>
-                    <Share2 className="w-4 h-4 text-white" />
-                    <span>Abrir Compartilhar PDF</span>
-                  </>
-                ) : (
-                  <>
-                    <Share2 className="w-4 h-4 text-white" />
-                    <span>Compartilhar</span>
-                  </>
-                )}
-              </button>
+                  {/* Título do Relatório */}
+                  <div>
+                    <h3 className="text-lg font-black text-slate-950 uppercase tracking-tight">
+                      {documentoImpressao.titulo}
+                    </h3>
+                    {documentoImpressao.subtitulo && (
+                      <p className="text-xs font-bold text-slate-600 mt-0.5">
+                        {documentoImpressao.subtitulo}
+                      </p>
+                    )}
+                  </div>
 
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="px-5 py-2.5 rounded-xl text-xs font-black text-white bg-blue-600 hover:bg-blue-700 active:scale-95 shadow-md flex items-center gap-2 cursor-pointer transition"
-                style={{ backgroundColor: '#2563eb' }}
-              >
-                <Printer className="w-4 h-4" />
-                <span>Imprimir Agora</span>
-              </button>
+                  {/* Conteúdo Dinâmico */}
+                  {documentoImpressao.conteudoHtml}
+
+                  {/* Rodapé do Documento */}
+                  <div className="pt-6 border-t border-slate-300 text-[11px] text-slate-500 flex items-center justify-between">
+                    <span>Master Soccer RJ · Gestão e Monitoramento de Atletas</span>
+                    <span>Documento Oficial</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Aviso de Compartilhamento (quando navegador não suporta ou precisa de 2º toque) */}
+              {erroShareDoc && (
+                <div className="no-print px-4 py-2.5 bg-amber-50 dark:bg-amber-950/60 border-t border-amber-200 dark:border-amber-800 flex items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200 shrink-0">
+                  <div className="flex items-center gap-2 font-bold">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>{erroShareDoc}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setErroShareDoc(null)}
+                    className="p-1 text-amber-700 hover:text-amber-950 dark:text-amber-300 cursor-pointer"
+                    aria-label="Fechar aviso"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* Rodapé com Botão Fechar, Compartilhar e Imprimir */}
+              <div className="no-print p-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2.5 bg-slate-50 dark:bg-slate-800/60 flex-wrap shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDocumentoImpressao(null);
+                    setErroShareDoc(null);
+                    setArquivoProntoDoc(null);
+                  }}
+                  className="px-4 py-2.5 text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition cursor-pointer"
+                >
+                  Fechar
+                </button>
+
+                <button
+                  type="button"
+                  disabled={compartilhando}
+                  onClick={handleCompartilharDocumento}
+                  className="px-5 py-2.5 rounded-xl text-xs font-black text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 shadow-md flex items-center gap-2 cursor-pointer transition disabled:opacity-50"
+                  style={{ backgroundColor: '#059669' }}
+                >
+                  {compartilhando ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin text-white" />
+                      <span>Gerando PDF...</span>
+                    </>
+                  ) : arquivoProntoDoc ? (
+                    <>
+                      <Share2 className="w-4 h-4 text-white" />
+                      <span>Abrir Compartilhar PDF</span>
+                    </>
+                  ) : (
+                    <>
+                      <Share2 className="w-4 h-4 text-white" />
+                      <span>Compartilhar</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-5 py-2.5 rounded-xl text-xs font-black text-white bg-blue-600 hover:bg-blue-700 active:scale-95 shadow-md flex items-center gap-2 cursor-pointer transition"
+                  style={{ backgroundColor: '#2563eb' }}
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Imprimir Agora</span>
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* Inputs ocultos para Câmera e Galeria na edição do atleta */}
       <input

@@ -66,7 +66,12 @@ canvas {
     background: #ffffff !important;
     color: #0f172a !important;
     height: auto !important;
+    max-height: none !important;
+    width: 100% !important;
+    max-width: none !important;
     overflow: visible !important;
+    overflow-x: visible !important;
+    overflow-y: visible !important;
   }
   .no-print,
   .sumula-screen-only {
@@ -94,9 +99,17 @@ canvas {
     overflow: visible !important;
     height: auto !important;
     max-height: none !important;
+    width: 100% !important;
+    max-width: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    transform: none !important;
+    animation: none !important;
+    transition: none !important;
+    filter: none !important;
   }
   .print-modal-card {
-    max-width: 100% !important;
+    max-width: none !important;
     width: 100% !important;
     max-height: none !important;
     height: auto !important;
@@ -105,12 +118,56 @@ canvas {
     box-shadow: none !important;
     overflow: visible !important;
     display: block !important;
+    margin: 0 !important;
+    transform: none !important;
+    animation: none !important;
+    transition: none !important;
   }
   .print-modal-scroll {
     overflow: visible !important;
     max-height: none !important;
     height: auto !important;
     padding: 0 !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+  }
+  #printable-document {
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  #tabela-estatistica-categoria {
+    width: 100% !important;
+    max-width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+    font-size: 10.5px !important;
+  }
+  #tabela-estatistica-categoria thead {
+    display: table-header-group !important;
+  }
+  #tabela-estatistica-categoria tbody tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  #tabela-estatistica-categoria th,
+  #tabela-estatistica-categoria td {
+    padding: 4px 3px !important;
+  }
+  .historico-atleta-cabecalho {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+  .historico-jogo-item {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
   .print-page {
     padding: 0 !important;
