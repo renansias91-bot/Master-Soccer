@@ -844,7 +844,7 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
             <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
               {jogoSelecionadoParaAvaliar.categoria}
             </span>
-            <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300">
+            <span className="text-xs font-bold px-2.5 py-0.5 rounded-lg bg-[#eef3f8] text-[#1e3a5f] border border-[#cbd5e1] dark:bg-slate-800 dark:text-blue-200 dark:border-slate-700">
               {jogoSelecionadoParaAvaliar.tipo}
             </span>
           </div>
@@ -1629,6 +1629,42 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
     return ids.size;
   };
 
+  const renderIconeApitoBola = () => (
+    <span aria-hidden="true" className="inline-flex items-center gap-1 shrink-0">
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="w-3.5 h-3.5 shrink-0"
+      >
+        <path d="M9.5 7H20.5V10L14.4 12.7A5 5 0 1 1 9.5 7Z" />
+        <circle cx="9.5" cy="12" r="1.6" />
+        <path d="M15.5 7V9" />
+        <circle cx="3" cy="12" r="1.5" />
+      </svg>
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="w-3.5 h-3.5 shrink-0"
+      >
+        <circle cx="12" cy="12" r="9" />
+        <polygon points="12,8.5 15.3,10.9 14,14.8 10,14.8 8.7,10.9" />
+        <path d="M12 8.5V3" />
+        <path d="M15.3 10.9L20.6 9.2" />
+        <path d="M14 14.8L17.3 19.3" />
+        <path d="M10 14.8L6.7 19.3" />
+        <path d="M8.7 10.9L3.4 9.2" />
+      </svg>
+    </span>
+  );
+
   const renderCardJogoFinalizado = (jogo: JogoAgenda) => {
     const nomeAdv = jogo.adversario.replace(/^vs\s*/i, '').trim();
     const placarInfo = extrairPlacarNumerico(jogo.placar);
@@ -1656,7 +1692,7 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
                 <span>Jogo Realizado</span>
               </span>
             </div>
-            <span className="text-[13px] sm:text-[14px] font-bold px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 shrink-0">
+            <span className="text-xs font-bold px-2.5 py-0.5 rounded-lg bg-[#eef3f8] text-[#1e3a5f] border border-[#cbd5e1] dark:bg-slate-800 dark:text-blue-200 dark:border-slate-700 shrink-0">
               {jogo.tipo}
             </span>
           </div>
@@ -1679,7 +1715,7 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
                   placarInfo.resultado === 'V'
                     ? 'bg-emerald-600 text-white'
                     : placarInfo.resultado === 'E'
-                    ? 'bg-slate-500 text-white'
+                    ? 'bg-amber-300 text-amber-950 border border-amber-400 dark:bg-amber-400 dark:text-slate-950'
                     : 'bg-red-600 text-white'
                 }`}
               >
@@ -1706,27 +1742,27 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
           <div className="pt-1">{renderStatusEscalacao(jogo)}</div>
         </div>
 
-        {/* Botões: [Ver avaliação >] [Editar Resultado] [Excluir] */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-slate-700">
-          <div className="flex items-center gap-2 flex-wrap">
+        {/* Botões: linha 1 [Editar Resultado] [Excluir] | linha 2 [Ver avaliação >] */}
+        <div className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-700">
+          <div className="flex flex-nowrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => abrirPopupResultado(jogo)}
-              className="min-h-[42px] px-3.5 py-2 rounded-xl text-[14px] font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 flex items-center gap-1.5 transition cursor-pointer"
+              className="flex-1 min-w-0 min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap text-orange-800 dark:text-orange-200 bg-orange-50 hover:bg-orange-100 dark:bg-orange-950/40 dark:hover:bg-orange-900/50 border border-orange-200 dark:border-orange-800/70 flex items-center justify-center gap-1.5 transition active:scale-98 cursor-pointer"
               title="Corrigir placar deste jogo"
             >
-              <Edit className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+              {renderIconeApitoBola()}
               <span>Editar Resultado</span>
             </button>
 
             <button
               type="button"
               onClick={() => onExcluirJogo(jogo.id, placarExibicao)}
-              className="min-w-[42px] min-h-[42px] p-2.5 rounded-xl text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200/70 dark:border-rose-900/50 transition active:scale-98 flex items-center justify-center cursor-pointer"
+              className="w-[38px] h-[38px] shrink-0 p-2 rounded-xl text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200/70 dark:border-rose-900/50 transition active:scale-98 flex items-center justify-center cursor-pointer"
               title="Excluir este jogo, escalação e avaliações"
               aria-label="Excluir jogo"
             >
-              <Trash2 className="w-5 h-5" />
+              <Trash2 className="w-4 h-4" />
             </button>
           </div>
 
@@ -1734,7 +1770,7 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
             type="button"
             onClick={() => handleAbrirAvaliacaoJogo(jogo, true)}
             style={{ backgroundColor: '#2563eb' }}
-            className="min-h-[42px] px-4 py-2 rounded-xl text-[15px] font-bold text-white hover:bg-blue-700 active:scale-98 transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+            className="w-full min-h-[42px] px-4 py-2 rounded-xl text-[15px] font-bold text-white hover:bg-blue-700 active:scale-98 transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
           >
             <span>Ver avaliação &gt;</span>
           </button>
@@ -1765,7 +1801,7 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
                 <span>AGUARDANDO RESULTADO / AVALIAÇÃO</span>
               </span>
             </div>
-            <span className="text-[13px] sm:text-[14px] font-bold px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-amber-900 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 shrink-0">
+            <span className="text-xs font-bold px-2.5 py-0.5 rounded-lg bg-[#eef3f8] text-[#1e3a5f] border border-[#cbd5e1] dark:bg-slate-800 dark:text-blue-200 dark:border-slate-700 shrink-0">
               {jogo.tipo}
             </span>
           </div>
@@ -1794,17 +1830,16 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
           </div>
         </div>
 
-        {/* Botões: [Lançar Resultado] [Avaliar >] [Editar] [Excluir] */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-amber-200/80 dark:border-slate-800">
-          <div className="flex flex-wrap items-center gap-2">
+        {/* Botões: linha 1 [Lançar Resultado] [Editar] [Excluir] | linha 2 [Avaliar >] */}
+        <div className="space-y-2 pt-3 border-t border-amber-200/80 dark:border-slate-800">
+          <div className="flex flex-nowrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => abrirPopupResultado(jogo)}
-              style={{ backgroundColor: '#d97706', color: '#ffffff' }}
-              className="min-h-[42px] px-3.5 py-2 rounded-xl text-[14px] font-black text-white hover:opacity-95 active:scale-98 flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+              className="flex-1 min-w-0 min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap text-orange-800 dark:text-orange-200 bg-orange-50 hover:bg-orange-100 dark:bg-orange-950/40 dark:hover:bg-orange-900/50 border border-orange-200 dark:border-orange-800/70 active:scale-98 flex items-center justify-center gap-1.5 transition cursor-pointer"
               title="Informar o placar final do jogo"
             >
-              <Trophy className="w-4 h-4 shrink-0" />
+              {renderIconeApitoBola()}
               <span>Lançar Resultado</span>
             </button>
 
@@ -1814,21 +1849,21 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
                 ultimoJogoAbertoIdRef.current = jogo.id;
                 onEditarJogo(jogo);
               }}
-              className="min-h-[42px] px-3.5 py-2 rounded-xl text-[14px] font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 transition cursor-pointer"
+              className="min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 flex items-center gap-1 transition cursor-pointer"
               title="Editar data, hora, adversário e local"
             >
-              <Edit className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+              <Edit className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 shrink-0" />
               <span>Editar</span>
             </button>
 
             <button
               type="button"
               onClick={() => onExcluirJogo(jogo.id, `${jogo.adversario} (${jogo.categoria})`)}
-              className="min-w-[42px] min-h-[42px] p-2.5 rounded-xl text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200/70 dark:border-rose-900/50 flex items-center justify-center transition cursor-pointer"
+              className="w-[38px] h-[38px] shrink-0 p-2 rounded-xl text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200/70 dark:border-rose-900/50 flex items-center justify-center transition cursor-pointer"
               title="Excluir este jogo"
               aria-label="Excluir jogo"
             >
-              <Trash2 className="w-5 h-5" />
+              <Trash2 className="w-4 h-4" />
             </button>
           </div>
 
@@ -1836,7 +1871,7 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
             type="button"
             onClick={() => handleAbrirAvaliacaoJogo(jogo, false)}
             style={{ backgroundColor: '#2563eb' }}
-            className="min-h-[42px] px-4 py-2 rounded-xl text-[15px] font-bold text-white hover:bg-blue-700 active:scale-98 transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+            className="w-full min-h-[42px] px-4 py-2 rounded-xl text-[15px] font-bold text-white hover:bg-blue-700 active:scale-98 transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
             title="Avaliar os jogadores desta partida"
           >
             <span>Avaliar &gt;</span>
@@ -1867,7 +1902,7 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
                 <span>Próximo Jogo</span>
               </span>
             </div>
-            <span className="text-[13px] sm:text-[14px] font-bold px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 shrink-0">
+            <span className="text-xs font-bold px-2.5 py-0.5 rounded-lg bg-[#eef3f8] text-[#1e3a5f] border border-[#cbd5e1] dark:bg-slate-800 dark:text-blue-200 dark:border-slate-700 shrink-0">
               {jogo.tipo}
             </span>
           </div>
@@ -2449,7 +2484,7 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
                           resultadoCalculadoPopup === 'V'
                             ? 'bg-emerald-600 text-white'
                             : resultadoCalculadoPopup === 'E'
-                            ? 'bg-slate-500 text-white'
+                            ? 'bg-amber-300 text-amber-950 border border-amber-400 dark:bg-amber-400 dark:text-slate-950'
                             : 'bg-red-600 text-white'
                         }`}
                       >
@@ -2460,7 +2495,7 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
                           resultadoCalculadoPopup === 'V'
                             ? 'text-emerald-700 dark:text-emerald-400'
                             : resultadoCalculadoPopup === 'E'
-                            ? 'text-slate-700 dark:text-slate-300'
+                            ? 'text-amber-700 dark:text-amber-400'
                             : 'text-red-700 dark:text-red-400'
                         }`}
                       >
