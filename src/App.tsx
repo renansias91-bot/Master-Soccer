@@ -2025,6 +2025,10 @@ export default function App() {
             onLimparJogoFocar={() => setJogoFocarInfo(null)}
             onNovoJogo={handleAbrirNovoJogo}
             onEditarJogo={handleAbrirEditarJogo}
+            onSalvarJogo={(jogoAtualizado) => {
+              if (tourAtivo) return;
+              return handleSalvarJogo(jogoAtualizado);
+            }}
             onExcluirJogo={handleExcluirJogo}
             onExcluirAvaliacao={handleExcluirAvaliacaoDireto}
             onSalvarAvaliacao={(av) => {

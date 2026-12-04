@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Clock,
   Plus,
@@ -12,6 +13,8 @@ import {
   AlertCircle,
   Shield,
   Search,
+  Trophy,
+  X,
 } from 'lucide-react';
 import {
   Atleta,
@@ -27,13 +30,19 @@ import {
 } from '../types';
 import { IconeQuadrinhoTatico, IconeExtraCampo } from './IconesPilares';
 import {
+  getDataAtualBrasil,
   formatarDataExibicao,
   dataParaValorOrdenacao,
+  dataHoraParaValorOrdenacao,
   formatarDataAmigavelJogo,
   ordenarJogosAgenda,
 } from '../utils/dateUtils';
 import { tituloNota } from '../utils/avaliacaoUtils';
-import { extrairPlacarNumerico, formatarPlacarLimpo } from '../utils/placarUtils';
+import {
+  calcularResultadoPlacar,
+  extrairPlacarNumerico,
+  formatarPlacarLimpo,
+} from '../utils/placarUtils';
 import { obterIniciaisApelido } from '../utils/apelidoUtils';
 import { MasterSoccerEscudo } from './MasterSoccerEscudo';
 
@@ -44,6 +53,7 @@ interface AgendaJogosViewProps {
   categorias: string[];
   onNovoJogo: () => void;
   onEditarJogo: (jogo: JogoAgenda) => void;
+  onSalvarJogo?: (jogo: JogoAgenda) => Promise<void> | void;
   onExcluirJogo: (id: string, nome?: string) => void;
   onExcluirAvaliacao?: (id: string) => void;
   onSalvarAvaliacao: (avaliacao: AvaliacaoJogo) => void;
@@ -118,6 +128,7 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
   categorias,
   onNovoJogo,
   onEditarJogo,
+  onSalvarJogo,
   onExcluirJogo,
   onExcluirAvaliacao,
   onSalvarAvaliacao,
@@ -152,11 +163,19 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
   const [abaCategoriasAberta, setAbaCategoriasAberta] = useState<boolean>(false);
   const [abaCompeticoesAberta, setAbaCompeticoesAberta] = useState<boolean>(false);
   const [secaoProximosAberta, setSecaoProximosAberta] = useState<boolean>(true);
-  const [secaoRealizadosAberta, setSecaoRealizadosAberta] = useState<boolean>(false);
+  const [secaoPassadosAberta, setSecaoPassadosAberta] = useState<boolean>(true);
+  const [secaoFinalizadosAberta, setSecaoFinalizadosAberta] = useState<boolean>(false);
   const [buscaAdversario, setBuscaAdversario] = useState<string>('');
   const [jogoSelecionadoId, setJogoSelecionadoId] = useState<string | null>(null);
   const [jogoFallbackAberto, setJogoFallbackAberto] = useState<JogoAgenda | null>(null);
   const [modoLeitura, setModoLeitura] = useState<boolean>(false);
+
+  // Estado do Popup Lançar / Editar Resultado
+  const [jogoResultadoPopup, setJogoResultadoPopup] = useState<JogoAgenda | null>(null);
+  const [golsMasterPopup, setGolsMasterPopup] = useState<string>('');
+  const [golsAdversarioPopup, setGolsAdversarioPopup] = useState<string>('');
+  const [erroResultadoPopup, setErroResultadoPopup] = useState<string>('');
+  const [salvandoResultadoPopup, setSalvandoResultadoPopup] = useState<boolean>(false);
 
   useEffect(() => {
     try {
@@ -201,8 +220,13 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
     setBuscaAdversario('');
 
     if (jogoId) {
-      if (jogoAlvo?.realizado) {
-        setSecaoRealizadosAberta(true);
+      const hojeValFoco = dataParaValorOrdenacao(getDataAtualBrasil());
+      const dataJogoFoco = dataParaValorOrdenacao(jogoAlvo?.dataJogo);
+      const temResFoco = Boolean(jogoAlvo?.realizado) && Boolean(extrairPlacarNumerico(jogoAlvo?.placar));
+      if (temResFoco) {
+        setSecaoFinalizadosAberta(true);
+      } else if (dataJogoFoco > 0 && dataJogoFoco < hojeValFoco) {
+        setSecaoPassadosAberta(true);
       } else {
         setSecaoProximosAberta(true);
       }
@@ -1524,97 +1548,177 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
   }
 
   // ==========================================
-  // RENDERIZAÇÃO DO CARD DE JOGO (PADRÃO UNIFICADO)
+  // HELPERS DO POPUP LANÇAR / EDITAR RESULTADO
   // ==========================================
-  const renderCardJogo = (jogo: JogoAgenda) => {
-    // 1. Jogo Finalizado (Card cinza com placar grande + botão vermelho [Excluir] e [Ver avaliação >])
-    if (jogo.realizado) {
-      const nomeAdv = jogo.adversario.replace(/^vs\s*/i, '').trim();
-      const placarInfo = extrairPlacarNumerico(jogo.placar);
-      const placarExibicao = placarInfo
-        ? `Master ${placarInfo.golsMaster} x ${placarInfo.golsAdversario} ${nomeAdv}`
-        : `Master Soccer vs ${nomeAdv}`;
-      const dataAmigavel = formatarDataAmigavelJogo(jogo.dataJogo, jogo.hora);
+  const abrirPopupResultado = (jogo: JogoAgenda) => {
+    const parsed = Boolean(jogo.realizado) ? extrairPlacarNumerico(jogo.placar) : null;
+    setJogoResultadoPopup(jogo);
+    setGolsMasterPopup(parsed ? String(parsed.golsMaster) : '');
+    setGolsAdversarioPopup(parsed ? String(parsed.golsAdversario) : '');
+    setErroResultadoPopup('');
+    setSalvandoResultadoPopup(false);
+  };
 
-      const idsAtletas = Array.from(
-        new Set(
-          avaliacoes
-            .filter((av) => Boolean(encontrarAvaliacaoDoAtletaNoJogo([av], av.atletaId, jogo)))
-            .map((av) => av.atletaId)
-        )
-      );
-      const totalAvsDoJogo = idsAtletas.length;
+  const limparSomenteNumerosPopup = (valor: string): string => valor.replace(/\D/g, '').slice(0, 2);
 
-      return (
-        <div
-          id={`card-jogo-${jogo.id}`}
-          key={jogo.id}
-          className="bg-gray-50 dark:bg-slate-850 rounded-2xl border-2 border-slate-300 dark:border-slate-700 p-4 sm:p-5 shadow-xs transition-all flex flex-col justify-between gap-4 group"
-        >
-          <div className="space-y-2.5">
-            {/* Topo do card: Categoria à esquerda + selo verde ✅ Jogo Realizado ao lado, e competição à direita */}
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[13px] sm:text-[14px] font-bold px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200">
-                  {jogo.categoria}
-                </span>
-                <span className="bg-green-100 text-green-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[13px] sm:text-[14px] font-bold px-3 py-1 rounded-lg inline-flex items-center gap-1.5">
-                  <span>✅</span>
-                  <span>Jogo Realizado</span>
-                </span>
-              </div>
-              <span className="text-[13px] sm:text-[14px] font-bold px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 shrink-0">
-                {jogo.tipo}
+  const bloquearTeclasNaoNumericasPopup = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const teclasPermitidas = [
+      'Backspace',
+      'Delete',
+      'Tab',
+      'ArrowLeft',
+      'ArrowRight',
+      'Home',
+      'End',
+      'Enter',
+    ];
+    if (teclasPermitidas.includes(e.key) || e.ctrlKey || e.metaKey) return;
+    if (!/^\d$/.test(e.key)) {
+      e.preventDefault();
+    }
+  };
+
+  const handleSalvarResultadoPopup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!jogoResultadoPopup || salvandoResultadoPopup) return;
+
+    if (golsMasterPopup.trim() === '' || golsAdversarioPopup.trim() === '') {
+      setErroResultadoPopup('Por favor, informe os Gols do Master e os Gols do Adversário.');
+      return;
+    }
+    if (!/^\d+$/.test(golsMasterPopup.trim()) || !/^\d+$/.test(golsAdversarioPopup.trim())) {
+      setErroResultadoPopup('Os campos de gols aceitam apenas números.');
+      return;
+    }
+
+    const gm = parseInt(golsMasterPopup.trim(), 10);
+    const ga = parseInt(golsAdversarioPopup.trim(), 10);
+    const placarLimpo = `${gm} x ${ga}`;
+
+    setSalvandoResultadoPopup(true);
+    try {
+      const jogoAtualizado: JogoAgenda = {
+        ...jogoResultadoPopup,
+        placar: placarLimpo,
+        realizado: true,
+      };
+      await onSalvarJogo?.(jogoAtualizado);
+      setJogoResultadoPopup(null);
+      setSecaoFinalizadosAberta(true);
+    } catch (err: any) {
+      setErroResultadoPopup('Erro ao salvar resultado: ' + (err?.message || err));
+    } finally {
+      setSalvandoResultadoPopup(false);
+    }
+  };
+
+  const resultadoCalculadoPopup =
+    /^\d+$/.test(golsMasterPopup) && /^\d+$/.test(golsAdversarioPopup)
+      ? calcularResultadoPlacar(parseInt(golsMasterPopup, 10), parseInt(golsAdversarioPopup, 10))
+      : null;
+
+  // ==========================================
+  // RENDERIZAÇÃO DOS CARDS POR TIPO DE LISTA
+  // ==========================================
+  const contarAvaliadosNoJogo = (jogo: JogoAgenda): number => {
+    const ids = new Set(
+      avaliacoes
+        .filter((av) => Boolean(encontrarAvaliacaoDoAtletaNoJogo([av], av.atletaId, jogo)))
+        .map((av) => av.atletaId)
+    );
+    return ids.size;
+  };
+
+  const renderCardJogoFinalizado = (jogo: JogoAgenda) => {
+    const nomeAdv = jogo.adversario.replace(/^vs\s*/i, '').trim();
+    const placarInfo = extrairPlacarNumerico(jogo.placar);
+    const placarExibicao = placarInfo
+      ? `Master ${placarInfo.golsMaster} x ${placarInfo.golsAdversario} ${nomeAdv}`
+      : `Master Soccer vs ${nomeAdv}`;
+    const dataAmigavel = formatarDataAmigavelJogo(jogo.dataJogo, jogo.hora);
+    const totalAvsDoJogo = contarAvaliadosNoJogo(jogo);
+
+    return (
+      <div
+        id={`card-jogo-${jogo.id}`}
+        key={jogo.id}
+        className="bg-gray-50 dark:bg-slate-850 rounded-2xl border-2 border-slate-300 dark:border-slate-700 p-4 sm:p-5 shadow-xs transition-all flex flex-col justify-between gap-4 group"
+      >
+        <div className="space-y-2.5">
+          {/* Topo: Categoria + ✅ Jogo Realizado | Competição */}
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[13px] sm:text-[14px] font-bold px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200">
+                {jogo.categoria}
+              </span>
+              <span className="bg-green-100 text-green-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[13px] sm:text-[14px] font-bold px-3 py-1 rounded-lg inline-flex items-center gap-1.5">
+                <span>✅</span>
+                <span>Jogo Realizado</span>
               </span>
             </div>
-
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h4 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
-                {placarExibicao}
-              </h4>
-              {placarInfo && (
-                <span
-                  title={
-                    placarInfo.resultado === 'V'
-                      ? 'Vitória'
-                      : placarInfo.resultado === 'E'
-                      ? 'Empate'
-                      : 'Derrota'
-                  }
-                  className={`w-7 h-7 rounded-full inline-flex items-center justify-center text-xs font-black shadow-xs shrink-0 ${
-                    placarInfo.resultado === 'V'
-                      ? 'bg-emerald-600 text-white'
-                      : placarInfo.resultado === 'E'
-                      ? 'bg-amber-400 text-slate-950'
-                      : 'bg-red-600 text-white'
-                  }`}
-                >
-                  {placarInfo.resultado}
-                </span>
-              )}
-            </div>
-
-            <div className="space-y-1.5 text-[15px] text-slate-600 dark:text-slate-300 font-medium">
-              <div className="flex items-center gap-1.5 font-mono font-semibold flex-wrap">
-                <span className="shrink-0">✅</span>
-                <span>{dataAmigavel}</span>
-                <span>•</span>
-                <span className="font-semibold text-slate-800 dark:text-slate-200">Resultado final</span>
-              </div>
-              {jogo.local && (
-                <div>
-                  <span>{jogo.local}</span>
-                </div>
-              )}
-              <div className="text-blue-600 dark:text-blue-400 font-bold text-[14px] pt-0.5">
-                {totalAvsDoJogo} {totalAvsDoJogo === 1 ? 'atleta avaliado' : 'atletas avaliados'}
-              </div>
-            </div>
-
-            <div className="pt-1">{renderStatusEscalacao(jogo)}</div>
+            <span className="text-[13px] sm:text-[14px] font-bold px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 shrink-0">
+              {jogo.tipo}
+            </span>
           </div>
 
-          <div className="flex items-center justify-between gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-700">
+          {/* Placar "Master 2 x 0 Brescia - Resultado final" + selo V / D / E */}
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h4 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
+              {placarExibicao} - Resultado final
+            </h4>
+            {placarInfo && (
+              <span
+                title={
+                  placarInfo.resultado === 'V'
+                    ? 'Vitória'
+                    : placarInfo.resultado === 'E'
+                    ? 'Empate'
+                    : 'Derrota'
+                }
+                className={`w-7 h-7 rounded-full inline-flex items-center justify-center text-xs font-black shadow-xs shrink-0 ${
+                  placarInfo.resultado === 'V'
+                    ? 'bg-emerald-600 text-white'
+                    : placarInfo.resultado === 'E'
+                    ? 'bg-slate-500 text-white'
+                    : 'bg-red-600 text-white'
+                }`}
+              >
+                {placarInfo.resultado}
+              </span>
+            )}
+          </div>
+
+          <div className="space-y-1.5 text-[15px] text-slate-600 dark:text-slate-300 font-medium">
+            <div className="flex items-center gap-1.5 font-mono font-semibold flex-wrap">
+              <span className="shrink-0">✅</span>
+              <span>{dataAmigavel}</span>
+            </div>
+            {jogo.local && (
+              <div>
+                <span>{jogo.local}</span>
+              </div>
+            )}
+            <div className="text-blue-600 dark:text-blue-400 font-bold text-[14px] pt-0.5">
+              {totalAvsDoJogo} {totalAvsDoJogo === 1 ? 'atleta avaliado' : 'atletas avaliados'}
+            </div>
+          </div>
+
+          <div className="pt-1">{renderStatusEscalacao(jogo)}</div>
+        </div>
+
+        {/* Botões: [Ver avaliação >] [Editar Resultado] [Excluir] */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-slate-700">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => abrirPopupResultado(jogo)}
+              className="min-h-[42px] px-3.5 py-2 rounded-xl text-[14px] font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 flex items-center gap-1.5 transition cursor-pointer"
+              title="Corrigir placar deste jogo"
+            >
+              <Edit className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+              <span>Editar Resultado</span>
+            </button>
+
             <button
               type="button"
               onClick={() => onExcluirJogo(jogo.id, placarExibicao)}
@@ -1624,21 +1728,125 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
             >
               <Trash2 className="w-5 h-5" />
             </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => handleAbrirAvaliacaoJogo(jogo, true)}
+            style={{ backgroundColor: '#2563eb' }}
+            className="min-h-[42px] px-4 py-2 rounded-xl text-[15px] font-bold text-white hover:bg-blue-700 active:scale-98 transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+          >
+            <span>Ver avaliação &gt;</span>
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderCardJogoPassado = (jogo: JogoAgenda) => {
+    const dataAmigavel = formatarDataAmigavelJogo(jogo.dataJogo, jogo.hora);
+    const totalAvsDoJogo = contarAvaliadosNoJogo(jogo);
+
+    return (
+      <div
+        id={`card-jogo-${jogo.id}`}
+        key={jogo.id}
+        className="bg-amber-50/40 dark:bg-slate-900 rounded-2xl border-2 border-amber-300 dark:border-amber-700/70 p-4 sm:p-5 shadow-xs transition-all flex flex-col justify-between gap-4 group"
+      >
+        <div>
+          {/* Topo: Categoria + Destaque amarelo "AGUARDANDO RESULTADO / AVALIAÇÃO" | Competição */}
+          <div className="flex items-center justify-between gap-2 mb-2.5 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[13px] sm:text-[14px] font-bold px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                {jogo.categoria}
+              </span>
+              <span className="text-[12px] sm:text-[13px] font-black uppercase tracking-wide px-2.5 py-1 rounded-lg bg-amber-300 text-amber-950 dark:bg-amber-500 dark:text-slate-950 border border-amber-400 inline-flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+                <span>AGUARDANDO RESULTADO / AVALIAÇÃO</span>
+              </span>
+            </div>
+            <span className="text-[13px] sm:text-[14px] font-bold px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-amber-900 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 shrink-0">
+              {jogo.tipo}
+            </span>
+          </div>
+
+          <h4 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
+            {jogo.adversario}
+          </h4>
+
+          <div className="mt-3 space-y-1.5">{renderStatusEscalacao(jogo)}</div>
+
+          <div className="space-y-1 text-[15px] text-slate-600 dark:text-slate-300 mt-3 font-medium">
+            <div className="flex items-center gap-1.5 font-mono font-semibold text-slate-800 dark:text-slate-200">
+              <span className="shrink-0">📅</span>
+              <span>{dataAmigavel}</span>
+            </div>
+            {jogo.local && (
+              <div>
+                <span>{jogo.local}</span>
+              </div>
+            )}
+            {totalAvsDoJogo > 0 && (
+              <div className="text-blue-600 dark:text-blue-400 font-bold text-[14px] pt-0.5">
+                {totalAvsDoJogo} {totalAvsDoJogo === 1 ? 'atleta avaliado' : 'atletas avaliados'}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Botões: [Lançar Resultado] [Avaliar >] [Editar] [Excluir] */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-amber-200/80 dark:border-slate-800">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => abrirPopupResultado(jogo)}
+              style={{ backgroundColor: '#d97706', color: '#ffffff' }}
+              className="min-h-[42px] px-3.5 py-2 rounded-xl text-[14px] font-black text-white hover:opacity-95 active:scale-98 flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+              title="Informar o placar final do jogo"
+            >
+              <Trophy className="w-4 h-4 shrink-0" />
+              <span>Lançar Resultado</span>
+            </button>
 
             <button
               type="button"
-              onClick={() => handleAbrirAvaliacaoJogo(jogo, true)}
-              style={{ backgroundColor: '#2563eb' }}
-              className="min-h-[42px] px-4 py-2 rounded-xl text-[15px] font-bold text-white hover:bg-blue-700 active:scale-98 transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+              onClick={() => {
+                ultimoJogoAbertoIdRef.current = jogo.id;
+                onEditarJogo(jogo);
+              }}
+              className="min-h-[42px] px-3.5 py-2 rounded-xl text-[14px] font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 transition cursor-pointer"
+              title="Editar data, hora, adversário e local"
             >
-              <span>Ver avaliação &gt;</span>
+              <Edit className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+              <span>Editar</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onExcluirJogo(jogo.id, `${jogo.adversario} (${jogo.categoria})`)}
+              className="min-w-[42px] min-h-[42px] p-2.5 rounded-xl text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200/70 dark:border-rose-900/50 flex items-center justify-center transition cursor-pointer"
+              title="Excluir este jogo"
+              aria-label="Excluir jogo"
+            >
+              <Trash2 className="w-5 h-5" />
             </button>
           </div>
-        </div>
-      );
-    }
 
-    // 2. Jogo Não Realizado / Próximo Jogo (agendinha 🗓️ só aqui)
+          <button
+            type="button"
+            onClick={() => handleAbrirAvaliacaoJogo(jogo, false)}
+            style={{ backgroundColor: '#2563eb' }}
+            className="min-h-[42px] px-4 py-2 rounded-xl text-[15px] font-bold text-white hover:bg-blue-700 active:scale-98 transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+            title="Avaliar os jogadores desta partida"
+          >
+            <span>Avaliar &gt;</span>
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderCardProximoJogo = (jogo: JogoAgenda) => {
     const dataAmigavel = formatarDataAmigavelJogo(jogo.dataJogo, jogo.hora);
 
     return (
@@ -1664,15 +1872,15 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
             </span>
           </div>
 
-          {/* Linha 2: vs Magé em negrito */}
+          {/* Linha 2: vs Adversário em negrito */}
           <h4 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
             {jogo.adversario}
           </h4>
 
-          {/* Linha 3 & 4: selo Escalação pendente em laranja, ou Escalação pronta em verde + 0 titulares • 0 reservas */}
+          {/* Linha 3 & 4: Status da Escalação */}
           <div className="mt-3 space-y-1.5">{renderStatusEscalacao(jogo)}</div>
 
-          {/* Linha 5: data com agendinha 🗓️ + texto simples do local (sem ícone) */}
+          {/* Linha 5: Data, Hora e Local */}
           <div className="space-y-1 text-[15px] text-slate-600 dark:text-slate-300 mt-3 font-medium">
             <div className="flex items-center gap-1.5 font-mono font-semibold text-slate-800 dark:text-slate-200">
               <span className="shrink-0">🗓️</span>
@@ -1686,7 +1894,7 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
           </div>
         </div>
 
-        {/* Linha 6: apenas [Editar] [Escalação] [Lixeira] [Avaliar >] */}
+        {/* Linha 6: [Editar] [Escalação] [Excluir] [Avaliar >] */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -1929,10 +2137,49 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
         )}
       </div>
 
-      {/* 4) LISTA DE JOGOS DOBRÁVEL: PRÓXIMOS JOGOS (AZUL ESCURO, ABERTA) E JOGOS QUE JÁ ACONTECERAM (CINZA/VERDE CLARO, FECHADA) */}
+      {/* 4) 3 LISTAS SEPARADAS: PRÓXIMOS JOGOS, JOGOS PASSADOS e JOGOS FINALIZADOS */}
       {(() => {
-        const proximosJogosFiltrados = jogosFiltrados.filter((j) => !j.realizado);
-        const jogosRealizadosFiltrados = jogosFiltrados.filter((j) => Boolean(j.realizado));
+        const hojeVal = dataParaValorOrdenacao(getDataAtualBrasil());
+
+        const proximosJogosFiltrados: JogoAgenda[] = [];
+        const jogosPassadosFiltrados: JogoAgenda[] = [];
+        const jogosFinalizadosFiltrados: JogoAgenda[] = [];
+
+        jogosFiltrados.forEach((j) => {
+          const placarValido = extrairPlacarNumerico(j.placar);
+          const temResultado = Boolean(j.realizado) && Boolean(placarValido);
+
+          if (temResultado) {
+            jogosFinalizadosFiltrados.push(j);
+            return;
+          }
+
+          const dataVal = dataParaValorOrdenacao(j.dataJogo);
+          const ehDataPassada = dataVal > 0 && dataVal < hojeVal;
+
+          if (ehDataPassada) {
+            jogosPassadosFiltrados.push(j);
+          } else {
+            proximosJogosFiltrados.push(j);
+          }
+        });
+
+        // Ordenação: Próximos (crescente), Passados (mais recente primeiro), Finalizados (mais recente primeiro)
+        proximosJogosFiltrados.sort(
+          (a, b) =>
+            dataHoraParaValorOrdenacao(a.dataJogo, a.hora) -
+            dataHoraParaValorOrdenacao(b.dataJogo, b.hora)
+        );
+        jogosPassadosFiltrados.sort(
+          (a, b) =>
+            dataHoraParaValorOrdenacao(b.dataJogo, b.hora) -
+            dataHoraParaValorOrdenacao(a.dataJogo, a.hora)
+        );
+        jogosFinalizadosFiltrados.sort(
+          (a, b) =>
+            dataHoraParaValorOrdenacao(b.dataJogo, b.hora) -
+            dataHoraParaValorOrdenacao(a.dataJogo, a.hora)
+        );
 
         const cabecalhoCompeticao =
           competicaoFiltro !== 'TODAS' ? (
@@ -1987,64 +2234,270 @@ export const AgendaJogosView: React.FC<AgendaJogosViewProps> = ({
           <div className="space-y-4">
             {cabecalhoCompeticao}
 
-            {/* Seção 1: PRÓXIMOS JOGOS — destaque azul escuro, começa ABERTA */}
-            {proximosJogosFiltrados.length > 0 && (
-              <div className="space-y-3.5">
-                <button
-                  type="button"
-                  onClick={() => setSecaoProximosAberta((prev) => !prev)}
-                  style={{ backgroundColor: '#1e3a8a', color: '#ffffff' }}
-                  className="w-full min-h-[48px] px-4 py-3.5 rounded-2xl border border-blue-800 shadow-sm flex items-center justify-between gap-2 text-left transition hover:opacity-95 cursor-pointer"
-                >
-                  <div className="flex items-center gap-2.5 text-[15px] sm:text-base font-black uppercase tracking-wider text-white">
-                    <span className="text-lg leading-none">⚽</span>
-                    <span>Próximos Jogos ({proximosJogosFiltrados.length})</span>
-                  </div>
-                  {secaoProximosAberta ? (
-                    <ChevronUp className="w-5 h-5 text-white shrink-0" />
-                  ) : (
-                    <ChevronDown className="w-5 h-5 text-white shrink-0" />
-                  )}
-                </button>
-
-                {secaoProximosAberta && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {proximosJogosFiltrados.map((jogo) => renderCardJogo(jogo))}
-                  </div>
+            {/* Seção 1: PRÓXIMOS JOGOS (hoje em diante e sem resultado) */}
+            <div className="space-y-3.5">
+              <button
+                type="button"
+                onClick={() => setSecaoProximosAberta((prev) => !prev)}
+                style={{ backgroundColor: '#1e3a8a', color: '#ffffff' }}
+                className="w-full min-h-[48px] px-4 py-3.5 rounded-2xl border border-blue-800 shadow-sm flex items-center justify-between gap-2 text-left transition hover:opacity-95 cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 text-[15px] sm:text-base font-black uppercase tracking-wider text-white">
+                  <span className="text-lg leading-none">⚽</span>
+                  <span>Próximos Jogos ({proximosJogosFiltrados.length})</span>
+                </div>
+                {secaoProximosAberta ? (
+                  <ChevronUp className="w-5 h-5 text-white shrink-0" />
+                ) : (
+                  <ChevronDown className="w-5 h-5 text-white shrink-0" />
                 )}
-              </div>
-            )}
+              </button>
 
-            {/* Seção 2: JOGOS QUE JÁ ACONTECERAM — destaque cinza/verde claro, começa FECHADA */}
-            {jogosRealizadosFiltrados.length > 0 && (
-              <div className="space-y-3.5">
-                <button
-                  type="button"
-                  onClick={() => setSecaoRealizadosAberta((prev) => !prev)}
-                  className="w-full min-h-[48px] px-4 py-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100 shadow-xs flex items-center justify-between gap-2 text-left transition cursor-pointer"
-                >
-                  <div className="flex items-center gap-2.5 text-[15px] sm:text-base font-black uppercase tracking-wider">
-                    <span className="text-lg leading-none">✅</span>
-                    <span>Jogos que Já Aconteceram ({jogosRealizadosFiltrados.length})</span>
-                  </div>
-                  {secaoRealizadosAberta ? (
-                    <ChevronUp className="w-5 h-5 text-emerald-700 dark:text-emerald-300 shrink-0" />
-                  ) : (
-                    <ChevronDown className="w-5 h-5 text-emerald-700 dark:text-emerald-300 shrink-0" />
-                  )}
-                </button>
-
-                {secaoRealizadosAberta && (
+              {secaoProximosAberta && (
+                proximosJogosFiltrados.length > 0 ? (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {jogosRealizadosFiltrados.map((jogo) => renderCardJogo(jogo))}
+                    {proximosJogosFiltrados.map((jogo) => renderCardProximoJogo(jogo))}
                   </div>
+                ) : (
+                  <div className="p-5 text-center bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-400">
+                    Nenhum próximo jogo agendado neste filtro.
+                  </div>
+                )
+              )}
+            </div>
+
+            {/* Seção 2: JOGOS PASSADOS (data passada, aguardando resultado / avaliação) */}
+            <div className="space-y-3.5">
+              <button
+                type="button"
+                onClick={() => setSecaoPassadosAberta((prev) => !prev)}
+                className="w-full min-h-[48px] px-4 py-3.5 rounded-2xl bg-amber-100 dark:bg-amber-950/50 hover:bg-amber-200/70 dark:hover:bg-amber-950/70 border border-amber-300 dark:border-amber-800 text-amber-950 dark:text-amber-100 shadow-xs flex items-center justify-between gap-2 text-left transition cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 text-[15px] sm:text-base font-black uppercase tracking-wider">
+                  <span className="text-lg leading-none">⏳</span>
+                  <span>Jogos Passados ({jogosPassadosFiltrados.length})</span>
+                </div>
+                {secaoPassadosAberta ? (
+                  <ChevronUp className="w-5 h-5 text-amber-800 dark:text-amber-300 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-5 h-5 text-amber-800 dark:text-amber-300 shrink-0" />
                 )}
-              </div>
-            )}
+              </button>
+
+              {secaoPassadosAberta && (
+                jogosPassadosFiltrados.length > 0 ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {jogosPassadosFiltrados.map((jogo) => renderCardJogoPassado(jogo))}
+                  </div>
+                ) : (
+                  <div className="p-5 text-center bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-amber-200 dark:border-slate-800 text-xs font-bold text-slate-400">
+                    Nenhum jogo passado pendente de resultado neste filtro.
+                  </div>
+                )
+              )}
+            </div>
+
+            {/* Seção 3: JOGOS FINALIZADOS (com resultado lançado) */}
+            <div className="space-y-3.5">
+              <button
+                type="button"
+                onClick={() => setSecaoFinalizadosAberta((prev) => !prev)}
+                className="w-full min-h-[48px] px-4 py-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100 shadow-xs flex items-center justify-between gap-2 text-left transition cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 text-[15px] sm:text-base font-black uppercase tracking-wider">
+                  <span className="text-lg leading-none">✅</span>
+                  <span>Jogos Finalizados ({jogosFinalizadosFiltrados.length})</span>
+                </div>
+                {secaoFinalizadosAberta ? (
+                  <ChevronUp className="w-5 h-5 text-emerald-700 dark:text-emerald-300 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-5 h-5 text-emerald-700 dark:text-emerald-300 shrink-0" />
+                )}
+              </button>
+
+              {secaoFinalizadosAberta && (
+                jogosFinalizadosFiltrados.length > 0 ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {jogosFinalizadosFiltrados.map((jogo) => renderCardJogoFinalizado(jogo))}
+                  </div>
+                ) : (
+                  <div className="p-5 text-center bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-emerald-200 dark:border-slate-800 text-xs font-bold text-slate-400">
+                    Nenhum jogo finalizado neste filtro ainda.
+                  </div>
+                )
+              )}
+            </div>
           </div>
         );
       })()}
 
+      {/* POPUP LANÇAR / EDITAR RESULTADO */}
+      {jogoResultadoPopup &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/65 backdrop-blur-xs overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="titulo-lancar-resultado"
+          >
+            <div className="relative w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden my-6">
+              {/* Cabeçalho */}
+              <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2 rounded-lg bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 shrink-0">
+                    <Trophy className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3
+                      id="titulo-lancar-resultado"
+                      className="text-sm sm:text-base font-black text-slate-900 dark:text-white leading-snug break-words"
+                    >
+                      Lançar Resultado -{' '}
+                      {jogoResultadoPopup.adversario.trim().toLowerCase().startsWith('vs')
+                        ? jogoResultadoPopup.adversario.trim()
+                        : `vs ${jogoResultadoPopup.adversario.trim()}`}{' '}
+                      - {formatarDataExibicao(jogoResultadoPopup.dataJogo)}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {jogoResultadoPopup.categoria} · {jogoResultadoPopup.tipo}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={salvandoResultadoPopup}
+                  onClick={() => setJogoResultadoPopup(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                  aria-label="Fechar popup de resultado"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Formulário */}
+              <form onSubmit={handleSalvarResultadoPopup} noValidate className="p-5 space-y-4">
+                {erroResultadoPopup && (
+                  <div className="p-3 text-xs font-semibold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl">
+                    {erroResultadoPopup}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-3">
+                  <div>
+                    <label
+                      htmlFor="popup-gols-master"
+                      className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1"
+                    >
+                      Gols do Master *
+                    </label>
+                    <input
+                      id="popup-gols-master"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      maxLength={2}
+                      required
+                      autoFocus
+                      autoComplete="off"
+                      value={golsMasterPopup}
+                      onKeyDown={bloquearTeclasNaoNumericasPopup}
+                      onChange={(e) => {
+                        setGolsMasterPopup(limparSomenteNumerosPopup(e.target.value));
+                        setErroResultadoPopup('');
+                      }}
+                      className="w-full h-12 px-3 text-center text-xl font-mono font-black bg-white dark:bg-slate-800 border-2 border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+
+                  <div className="pb-3 text-lg font-black text-slate-400 select-none">X</div>
+
+                  <div>
+                    <label
+                      htmlFor="popup-gols-adversario"
+                      className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1"
+                    >
+                      Gols do Adversário *
+                    </label>
+                    <input
+                      id="popup-gols-adversario"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      maxLength={2}
+                      required
+                      autoComplete="off"
+                      value={golsAdversarioPopup}
+                      onKeyDown={bloquearTeclasNaoNumericasPopup}
+                      onChange={(e) => {
+                        setGolsAdversarioPopup(limparSomenteNumerosPopup(e.target.value));
+                        setErroResultadoPopup('');
+                      }}
+                      className="w-full h-12 px-3 text-center text-xl font-mono font-black bg-white dark:bg-slate-800 border-2 border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                </div>
+
+                {resultadoCalculadoPopup && (
+                  <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                    <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                      Resultado calculado automaticamente:
+                    </span>
+                    <div className="inline-flex items-center gap-2">
+                      <span
+                        className={`w-6 h-6 rounded-full inline-flex items-center justify-center text-xs font-black shadow-2xs ${
+                          resultadoCalculadoPopup === 'V'
+                            ? 'bg-emerald-600 text-white'
+                            : resultadoCalculadoPopup === 'E'
+                            ? 'bg-slate-500 text-white'
+                            : 'bg-red-600 text-white'
+                        }`}
+                      >
+                        {resultadoCalculadoPopup}
+                      </span>
+                      <span
+                        className={`text-xs font-extrabold ${
+                          resultadoCalculadoPopup === 'V'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : resultadoCalculadoPopup === 'E'
+                            ? 'text-slate-700 dark:text-slate-300'
+                            : 'text-red-700 dark:text-red-400'
+                        }`}
+                      >
+                        {resultadoCalculadoPopup === 'V'
+                          ? 'Vitória'
+                          : resultadoCalculadoPopup === 'E'
+                          ? 'Empate'
+                          : 'Derrota'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    disabled={salvandoResultadoPopup}
+                    onClick={() => setJogoResultadoPopup(null)}
+                    className="px-4 py-2.5 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={salvandoResultadoPopup}
+                    style={{ backgroundColor: '#2563eb', color: '#ffffff' }}
+                    className="px-5 py-2.5 text-xs font-black text-white bg-blue-600 hover:bg-blue-700 active:scale-98 disabled:opacity-50 rounded-xl shadow-sm transition-all flex items-center gap-2 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-amber-300" />
+                    <span>{salvandoResultadoPopup ? 'Salvando...' : 'Salvar Resultado'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
