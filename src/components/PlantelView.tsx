@@ -20,10 +20,11 @@ import {
   ChevronDown,
   ArrowLeft,
   FileText,
+  RotateCcw,
 } from 'lucide-react';
 import { Atleta, AvaliacaoJogo, JogoAgenda, POSICOES_JOGO, AtletaEscalado } from '../types';
 import { storageService } from '../services/storage';
-import { formatarDataExibicao } from '../utils/dateUtils';
+import { formatarDataExibicao, dataHoraParaValorOrdenacao } from '../utils/dateUtils';
 import { obterIniciaisApelido } from '../utils/apelidoUtils';
 import {
   SlotPosicaoCampinho,
@@ -421,6 +422,8 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
   // Mapa local de atletas escalados para o jogo ativo: { [atletaId]: AtletaEscalado }
   const [escalacaoMap, setEscalacaoMap] = useState<Record<string, AtletaEscalado>>({});
   const [salvandoFeedback, setSalvandoFeedback] = useState<string | null>(null);
+  const [avisosRepetirEscalacao, setAvisosRepetirEscalacao] = useState<string[]>([]);
+  const [modalConfirmarRepetirAberto, setModalConfirmarRepetirAberto] = useState(false);
 
   // Estados para Modais de Súmula Oficial e Estratégia de Jogo
   const [modalSumulaAberto, setModalSumulaAberto] = useState(false);
@@ -468,6 +471,11 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     }
     setSalvandoFeedback(null);
   }, [jogoAtivoId, jogos]);
+
+  useEffect(() => {
+    setAvisosRepetirEscalacao([]);
+    setModalConfirmarRepetirAberto(false);
+  }, [jogoAtivoId]);
 
   const handleTrocarFormacao = (novaFormacao: string) => {
     setFormacao(novaFormacao);
@@ -841,6 +849,8 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     setPosicaoAberta(null);
     setBusca('');
     setSalvandoFeedback(null);
+    setAvisosRepetirEscalacao([]);
+    setModalConfirmarRepetirAberto(false);
     setJogoAtivoId('');
     onSelecionarJogoId?.(undefined);
     onVoltarParaAgenda?.();
@@ -854,6 +864,98 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
   const categoriaDoJogo = jogoAtivo?.categoria || 'SUB-15';
 
   const catJogoNum = extrairNumeroCategoria(categoriaDoJogo);
+
+  // Último jogo DA MESMA CATEGORIA que possua escalação salva (trava estrita por categoria)
+  const ultimoJogoDaMesmaCategoria = useMemo(() => {
+    if (!jogoAtivo) return null;
+    const catAtualNorm = (jogoAtivo.categoria || '').trim().toUpperCase();
+    const candidatos = jogos.filter(
+      (j) =>
+        j.id !== jogoAtivo.id &&
+        (j.categoria || '').trim().toUpperCase() === catAtualNorm &&
+        Boolean(j.escalacao && Object.keys(j.escalacao).length > 0)
+    );
+    if (candidatos.length === 0) return null;
+
+    const valAtivo = dataHoraParaValorOrdenacao(jogoAtivo.dataJogo, jogoAtivo.hora);
+    const anterioresOuMesmaData = candidatos.filter(
+      (j) => dataHoraParaValorOrdenacao(j.dataJogo, j.hora) <= valAtivo
+    );
+    const baseOrdenacao = anterioresOuMesmaData.length > 0 ? anterioresOuMesmaData : candidatos;
+
+    return [...baseOrdenacao].sort(
+      (a, b) =>
+        dataHoraParaValorOrdenacao(b.dataJogo, b.hora) -
+        dataHoraParaValorOrdenacao(a.dataJogo, a.hora)
+    )[0];
+  }, [jogos, jogoAtivo]);
+
+  const adversarioUltimoJogo = useMemo(() => {
+    if (!ultimoJogoDaMesmaCategoria) return '';
+    return (ultimoJogoDaMesmaCategoria.adversario || '')
+      .replace(/^vs\.?\s+/i, '')
+      .trim();
+  }, [ultimoJogoDaMesmaCategoria]);
+
+  const aplicarUltimaEscalacao = () => {
+    if (!ultimoJogoDaMesmaCategoria || !jogoAtivo) return;
+
+    const escOrigem = ultimoJogoDaMesmaCategoria.escalacao || {};
+    const formacaoOrigem = detectarFormacaoDaEscalacao(
+      escOrigem,
+      ultimoJogoDaMesmaCategoria.formacao
+    );
+
+    const escalacaoFiltrada: Record<string, AtletaEscalado> = {};
+    const indisponiveis: string[] = [];
+
+    for (const [atletaId, item] of Object.entries(escOrigem)) {
+      if (!item) continue;
+      const atletaObj = atletas.find((a) => a.id === atletaId);
+      const estaNoElencoDaCategoria = Boolean(
+        atletaObj &&
+          (catJogoNum !== 999
+            ? extrairNumeroCategoria(atletaObj.categoria) <= catJogoNum
+            : (atletaObj.categoria || '').trim().toUpperCase() ===
+              categoriaDoJogo.trim().toUpperCase())
+      );
+
+      if (!estaNoElencoDaCategoria) {
+        const nomeExibicao = atletaObj
+          ? atletaObj.apelido || atletaObj.nome
+          : 'da escalação anterior';
+        indisponiveis.push(`Atleta ${nomeExibicao} não está mais disponível`);
+        continue;
+      }
+
+      escalacaoFiltrada[atletaId] = {
+        ...item,
+        atletaId,
+      };
+    }
+
+    const escalacaoFinal = remapearEscalacaoParaFormacao(escalacaoFiltrada, formacaoOrigem);
+    const totalTitulares = Object.values(escalacaoFinal).filter((e) => e.titular).length;
+    const totalReservas = Object.values(escalacaoFinal).filter((e) => !e.titular).length;
+
+    setFormacao(formacaoOrigem);
+    setEscalacaoMap(escalacaoFinal);
+    setAvisosRepetirEscalacao(indisponiveis);
+    setModalConfirmarRepetirAberto(false);
+    setSalvandoFeedback(
+      `✓ Escalação copiada do jogo vs ${adversarioUltimoJogo || 'Adversário'} (${totalTitulares} titulares + ${totalReservas} reservas, ${formacaoOrigem}). Clique em "Salvar Escalação do Jogo" para confirmar.`
+    );
+    setTimeout(() => setSalvandoFeedback(null), 5000);
+  };
+
+  const handleClicarRepetirEscalacao = () => {
+    if (!ultimoJogoDaMesmaCategoria) return;
+    if (Object.keys(escalacaoMap).length > 0) {
+      setModalConfirmarRepetirAberto(true);
+      return;
+    }
+    aplicarUltimaEscalacao();
+  };
 
   // Atletas elegíveis para convocação e substituição no modal: apenas mesma categoria ou inferior
   const atletasElegiveisParaModal = useMemo(() => {
@@ -1080,11 +1182,35 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
         </button>
       </div>
 
-      {/* Feedback de salvamento */}
+      {/* Feedback de salvamento / cópia */}
       {salvandoFeedback && (
         <div className="p-2.5 text-xs text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-800 rounded-xl flex items-center gap-2 animate-in fade-in">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           <span className="font-bold">{salvandoFeedback}</span>
+        </div>
+      )}
+
+      {/* Aviso de atletas indisponíveis ao repetir última escalação */}
+      {avisosRepetirEscalacao.length > 0 && (
+        <div className="p-3 text-xs sm:text-[13px] text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 rounded-xl flex items-start justify-between gap-2.5">
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              {avisosRepetirEscalacao.map((aviso, idx) => (
+                <p key={idx} className="font-bold leading-snug">
+                  {aviso}
+                </p>
+              ))}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAvisosRepetirEscalacao([])}
+            className="p-1 text-amber-700 hover:text-amber-950 dark:text-amber-300 dark:hover:text-white rounded-lg cursor-pointer shrink-0"
+            title="Fechar aviso"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
@@ -1392,6 +1518,46 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
               })}
             </div>
           )}
+
+          {/* Botão solto, centralizado e verde: Repetir Última Escalação */}
+          <div className="!mt-8 pb-2 flex justify-center w-full">
+            <button
+              type="button"
+              disabled={!ultimoJogoDaMesmaCategoria}
+              onClick={handleClicarRepetirEscalacao}
+              className={`w-[70%] mx-auto rounded-2xl px-5 py-3.5 flex items-center justify-center gap-3 text-center transition-all ${
+                ultimoJogoDaMesmaCategoria
+                  ? 'bg-[#16A34A] hover:bg-[#15803D] text-white shadow-lg hover:shadow-xl cursor-pointer active:scale-[0.98]'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 opacity-65 cursor-not-allowed'
+              }`}
+            >
+              <RotateCcw
+                className={`w-5 h-5 shrink-0 ${
+                  ultimoJogoDaMesmaCategoria ? 'text-white' : 'text-slate-400 dark:text-slate-500'
+                }`}
+              />
+              <div className="min-w-0 text-left">
+                <div
+                  className={`text-sm sm:text-[15px] font-black uppercase tracking-wide leading-tight ${
+                    ultimoJogoDaMesmaCategoria ? 'text-white' : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  REPETIR ÚLTIMA ESCALAÇÃO
+                </div>
+                <div
+                  className={`text-xs sm:text-[13px] font-semibold mt-0.5 leading-snug truncate ${
+                    ultimoJogoDaMesmaCategoria
+                      ? 'text-white/90'
+                      : 'text-slate-400 dark:text-slate-500'
+                  }`}
+                >
+                  {ultimoJogoDaMesmaCategoria
+                    ? `Copiar escalação do jogo vs ${adversarioUltimoJogo || 'Adversário'}`
+                    : 'Sem escalação anterior nesta categoria'}
+                </div>
+              </div>
+            </button>
+          </div>
         </div>
       ) : (
         /* ========================================================= */
@@ -1938,6 +2104,51 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
         escalacaoMap={escalacaoMap}
         formacao={formacao}
       />
+
+      {/* MODAL DE CONFIRMAÇÃO PARA SUBSTITUIR ESCALAÇÃO ATUAL */}
+      {modalConfirmarRepetirAberto && ultimoJogoDaMesmaCategoria && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white dark:bg-slate-900 w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white leading-tight">
+                  Repetir Última Escalação
+                </h3>
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+                  vs {adversarioUltimoJogo || 'Adversário'} · {formatarDataExibicao(ultimoJogoDaMesmaCategoria.dataJogo)}
+                </p>
+              </div>
+            </div>
+
+            <div className="p-4 sm:p-5">
+              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200 leading-relaxed">
+                Já existe jogadores escalados. Deseja substituir pela última escalação?
+              </p>
+            </div>
+
+            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setModalConfirmarRepetirAberto(false)}
+                className="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={aplicarUltimaEscalacao}
+                style={{ backgroundColor: '#2563eb' }}
+                className="px-4 py-2 rounded-xl text-xs sm:text-sm font-black text-white hover:bg-blue-700 transition shadow-sm cursor-pointer"
+              >
+                Substituir Escalação
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
