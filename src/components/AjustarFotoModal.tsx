@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Minus, Move, Plus, RotateCcw, X, ZoomIn } from 'lucide-react';
+import { dataUrlParaBlob, MAX_FOTO_ATLETA_BYTES } from '../services/firebase';
 
 interface AjustarFotoModalProps {
   arquivo: File | null;
@@ -229,14 +230,31 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
         curDispH * fatorCanvas
       );
 
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
-      const blob = await new Promise<Blob | undefined>((resolve) => {
-        canvas.toBlob((b) => resolve(b || undefined), 'image/jpeg', 0.7);
-      });
+      let dataUrl = '';
+      let blobFinal: Blob | undefined;
+      const qualidades = [0.72, 0.58, 0.45, 0.35];
 
-      onConfirmar(dataUrl, blob);
+      for (const qualidade of qualidades) {
+        dataUrl = canvas.toDataURL('image/jpeg', qualidade);
+        const tentativaBlob = await new Promise<Blob | undefined>((resolve) => {
+          canvas.toBlob((b) => resolve(b || undefined), 'image/jpeg', qualidade);
+        });
+        const blobAtual = tentativaBlob || dataUrlParaBlob(dataUrl);
+        if (blobAtual.size <= MAX_FOTO_ATLETA_BYTES) {
+          blobFinal = blobAtual;
+          break;
+        }
+        blobFinal = blobAtual;
+      }
+
+      if (!blobFinal || blobFinal.size > MAX_FOTO_ATLETA_BYTES) {
+        setErroCarga('A foto ficou maior que 2 MB mesmo após compressão. Escolha outra imagem.');
+        return;
+      }
+
+      onConfirmar(dataUrl, blobFinal);
     } catch {
-      setErroCarga('Não foi possível processar a foto. Tente outra imagem.');
+      setErroCarga('Não foi possível processar a foto. Tente outra imagem JPG ou PNG.');
     } finally {
       setProcessando(false);
     }

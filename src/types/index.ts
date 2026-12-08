@@ -191,6 +191,24 @@ export interface JogoAgenda {
   formacao?: string; // ex: '4-4-2 Losango'
 }
 
+export type TipoMedidaTesteFisico = 'cronometro' | 'distancia' | 'numero';
+
+export interface ModeloTesteFisico {
+  id: string;
+  nome: string;
+  tipoMedida: TipoMedidaTesteFisico;
+  unidade?: string; // 's', 'cm', 'm', 'rep'
+  criadoEm?: string;
+}
+
+export interface ResultadoTestePersonalizado {
+  testeId: string;
+  nome: string;
+  tipoMedida: TipoMedidaTesteFisico;
+  unidade?: string;
+  valor: number;
+}
+
 export interface TesteFisicoAtleta {
   id: string;
   atletaId: string;
@@ -205,6 +223,7 @@ export interface TesteFisicoAtleta {
   flexibilidadeBanco?: number; // legado
   estatura?: number; // cm
   massaCorporal?: number; // kg
+  resultadosPersonalizados?: Record<string, ResultadoTestePersonalizado>;
   observacoes?: string;
   avaliador?: string;
 }
@@ -267,7 +286,9 @@ export interface DebitoInscricaoAtleta {
   id: string;
   competicaoId?: string;
   competicaoNome: string;
-  valor: number; // valor congelado na geração do débito
+  valor: number; // valor congelado na geração do débito (fallback se competição não existir)
+  valorEspecifico?: number; // valor específico do atleta (substitui o valor geral)
+  isento?: boolean; // se true, inscrição deste atleta = R$ 0,00
   pago: boolean;
   jogoOrigemId?: string;
   criadoEm: string;
@@ -281,7 +302,9 @@ export interface DebitoTaxaJogoAtleta {
   competicaoNome: string;
   dataJogo: string;
   adversario: string;
-  valor: number; // valor congelado na geração do débito
+  valor: number; // valor congelado na geração do débito (fallback se competição não existir)
+  valorEspecifico?: number; // valor específico do atleta (substitui o valor geral)
+  isento?: boolean; // se true, taxa de jogo deste atleta = R$ 0,00
   pago: boolean;
   criadoEm: string;
   pagoEm?: string;
@@ -290,6 +313,8 @@ export interface DebitoTaxaJogoAtleta {
 export interface RegistroFinanceiroAtleta {
   atletaId: string;
   valorMensalidadePadrao?: number; // padrão ex: 150
+  valorMensalidadeEspecifico?: number; // valor específico da mensalidade deste atleta
+  mensalidadeIsenta?: boolean; // se true, mensalidade = R$ 0,00 e não cobra
   mensalidadesPagas: MesAno[]; // Meses pagos ex: ['JAN', 'FEV']
   competicoesPagas: Record<string, boolean>; // legado / compatibilidade
   inscricoes?: DebitoInscricaoAtleta[]; // 1 por competição (ao escalar pela 1ª vez)

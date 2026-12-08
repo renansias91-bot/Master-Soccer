@@ -27,6 +27,10 @@ import {
   storageService,
   normalizarCompeticao,
   normalizarRegistroFinanceiro,
+  encontrarCompeticaoFinanceiro,
+  resolverValorMensalidadeAtleta,
+  resolverValorInscricaoAtleta,
+  resolverValorTaxaJogoAtleta,
 } from '../services/storage';
 import { firebaseService } from '../services/firebase';
 
@@ -90,6 +94,19 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
 
   const [isModalMensalidadeOpen, setIsModalMensalidadeOpen] = useState(false);
   const [valorMensalidadeInput, setValorMensalidadeInput] = useState<string>('150');
+  const [mensalidadeIsentaInput, setMensalidadeIsentaInput] = useState<boolean>(false);
+
+  // Modal para editar valor específico ou ISENTO de Taxa de Inscrição / Taxa de Jogo do atleta
+  const [modalTaxaAtleta, setModalTaxaAtleta] = useState<{
+    tipo: 'inscricao' | 'taxa_jogo';
+    itemId: string;
+    competicaoId?: string;
+    competicaoNome: string;
+    subtitulo?: string;
+    valorGeral: number;
+  } | null>(null);
+  const [taxaAtletaValorInput, setTaxaAtletaValorInput] = useState<string>('');
+  const [taxaAtletaIsentoInput, setTaxaAtletaIsentoInput] = useState<boolean>(false);
 
   // Confirmação para apagar competição
   const [itemParaApagar, setItemParaApagar] = useState<ItemCompeticaoTaxa | null>(null);
@@ -289,17 +306,40 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
     setItemParaApagar(null);
   };
 
-  // Salvar novo valor de mensalidade padrão do atleta ou global
+  // Salvar novo valor de mensalidade (específico, isento ou geral) do atleta
   const handleSalvarValorMensalidade = async (e: React.FormEvent) => {
     e.preventDefault();
-    const valNumerico = Math.max(0, parseFloat(valorMensalidadeInput.replace(',', '.')) || 150);
+    const valorGeral = storageService.getValorMensalidadePadrao();
+    const parsed = parseFloat(valorMensalidadeInput.replace(',', '.'));
+    const valNumerico = isNaN(parsed) ? valorGeral : Math.max(0, parsed);
 
     if (atletaAtivo) {
       const reg = getRegistro(atletaAtivo.id);
-      const novoReg: RegistroFinanceiroAtleta = {
-        ...reg,
-        valorMensalidadePadrao: valNumerico,
-      };
+      let novoReg: RegistroFinanceiroAtleta;
+
+      if (mensalidadeIsentaInput) {
+        novoReg = {
+          ...reg,
+          mensalidadeIsenta: true,
+          valorMensalidadeEspecifico: 0,
+          valorMensalidadePadrao: 0,
+        };
+      } else if (valorMensalidadeInput.trim() === '') {
+        novoReg = {
+          ...reg,
+          mensalidadeIsenta: false,
+          valorMensalidadeEspecifico: undefined,
+          valorMensalidadePadrao: undefined,
+        };
+      } else {
+        novoReg = {
+          ...reg,
+          mensalidadeIsenta: false,
+          valorMensalidadeEspecifico: valNumerico,
+          valorMensalidadePadrao: valNumerico,
+        };
+      }
+
       storageService.salvarRegistroFinanceiroAtleta(novoReg);
       onAtualizarRegistro(novoReg);
       try {
@@ -307,13 +347,143 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
       } catch (err) {
         console.warn('Erro ao salvar no Firestore (offline):', err);
       }
-      onExibirToast(`Valor da mensalidade de ${atletaAtivo.nome.split(' ')[0]} atualizado para ${formatarMoeda(valNumerico)}!`);
+      onExibirToast(
+        mensalidadeIsentaInput
+          ? `Mensalidade de ${atletaAtivo.nome.split(' ')[0]} definida como ISENTA (R$ 0,00)!`
+          : valorMensalidadeInput.trim() === ''
+          ? `Mensalidade de ${atletaAtivo.nome.split(' ')[0]} voltou para o valor geral (${formatarMoeda(valorGeral)})!`
+          : `Valor da mensalidade de ${atletaAtivo.nome.split(' ')[0]} atualizado para ${formatarMoeda(valNumerico)}!`
+      );
     } else {
       storageService.salvarValorMensalidadePadrao(valNumerico);
       onExibirToast(`Valor padrão das mensalidades atualizado para ${formatarMoeda(valNumerico)}!`);
     }
 
     setIsModalMensalidadeOpen(false);
+  };
+
+  // Voltar mensalidade do atleta para o valor geral padrão
+  const handleUsarValorGeralMensalidade = async () => {
+    if (!atletaAtivo) return;
+    const valorGeral = storageService.getValorMensalidadePadrao();
+    const reg = getRegistro(atletaAtivo.id);
+    const novoReg: RegistroFinanceiroAtleta = {
+      ...reg,
+      mensalidadeIsenta: false,
+      valorMensalidadeEspecifico: undefined,
+      valorMensalidadePadrao: undefined,
+    };
+    storageService.salvarRegistroFinanceiroAtleta(novoReg);
+    onAtualizarRegistro(novoReg);
+    try {
+      await firebaseService.salvarRegistroFinanceiroAtleta(novoReg);
+    } catch (err) {
+      console.warn('Erro ao salvar no Firestore (offline):', err);
+    }
+    onExibirToast(
+      `Mensalidade de ${atletaAtivo.nome.split(' ')[0]} voltou para o valor geral (${formatarMoeda(valorGeral)})!`
+    );
+    setIsModalMensalidadeOpen(false);
+  };
+
+  // Abrir modal do lápis para Taxa de Inscrição ou Taxa de Jogo individual do atleta
+  const handleAbrirEditarTaxaAtleta = (
+    tipo: 'inscricao' | 'taxa_jogo',
+    item: {
+      id: string;
+      competicaoId?: string;
+      competicaoNome: string;
+      valor: number;
+      valorEspecifico?: number;
+      isento?: boolean;
+      dataJogo?: string;
+      adversario?: string;
+    },
+    valorGeral: number
+  ) => {
+    setModalTaxaAtleta({
+      tipo,
+      itemId: item.id,
+      competicaoId: item.competicaoId,
+      competicaoNome: item.competicaoNome,
+      subtitulo:
+        tipo === 'taxa_jogo' && (item.dataJogo || item.adversario)
+          ? `${item.dataJogo || ''}${item.dataJogo && item.adversario ? ' · ' : ''}${item.adversario || ''}`
+          : undefined,
+      valorGeral,
+    });
+    setTaxaAtletaIsentoInput(Boolean(item.isento));
+    setTaxaAtletaValorInput(
+      item.valorEspecifico !== undefined && item.valorEspecifico !== null
+        ? String(item.valorEspecifico)
+        : ''
+    );
+  };
+
+  // Salvar valor específico, ISENTO ou retorno ao valor geral para Inscrição / Taxa de Jogo do atleta
+  const handleSalvarTaxaAtleta = async (e: React.FormEvent, forcarGeral = false) => {
+    e.preventDefault();
+    if (!atletaAtivo || !modalTaxaAtleta) return;
+
+    const reg = getRegistro(atletaAtivo.id);
+    const isIsento = !forcarGeral && taxaAtletaIsentoInput;
+    const rawTrim = forcarGeral ? '' : taxaAtletaValorInput.trim();
+    const parsed = parseFloat(rawTrim.replace(',', '.'));
+    const temEspecifico = !isIsento && rawTrim !== '' && !isNaN(parsed);
+    const valEspecifico = temEspecifico ? Math.max(0, parsed) : undefined;
+
+    let novoReg: RegistroFinanceiroAtleta;
+    if (modalTaxaAtleta.tipo === 'inscricao') {
+      const novasInscricoes = (reg.inscricoes || []).map((insc) => {
+        if (insc.id !== modalTaxaAtleta.itemId) return insc;
+        return {
+          ...insc,
+          isento: isIsento,
+          valorEspecifico: valEspecifico,
+          ...(isIsento ? { pago: false, pagoEm: undefined } : {}),
+        };
+      });
+      novoReg = {
+        ...reg,
+        inscricoes: novasInscricoes,
+        atualizadoEm: new Date().toISOString(),
+      };
+    } else {
+      const novasTaxas = (reg.taxasJogo || []).map((taxa) => {
+        if (taxa.id !== modalTaxaAtleta.itemId) return taxa;
+        return {
+          ...taxa,
+          isento: isIsento,
+          valorEspecifico: valEspecifico,
+          ...(isIsento ? { pago: false, pagoEm: undefined } : {}),
+        };
+      });
+      novoReg = {
+        ...reg,
+        taxasJogo: novasTaxas,
+        atualizadoEm: new Date().toISOString(),
+      };
+    }
+
+    storageService.salvarRegistroFinanceiroAtleta(novoReg);
+    onAtualizarRegistro(novoReg);
+    try {
+      await firebaseService.salvarRegistroFinanceiroAtleta(novoReg);
+    } catch (err) {
+      console.warn('Erro ao salvar taxa individual no Firestore:', err);
+    }
+
+    const nomeCurto = atletaAtivo.nome.split(' ')[0];
+    const tipoLabel = modalTaxaAtleta.tipo === 'inscricao' ? 'Inscrição' : 'Taxa de Jogo';
+    onExibirToast(
+      isIsento
+        ? `${tipoLabel} de ${nomeCurto} marcada como ISENTA (R$ 0,00)!`
+        : valEspecifico !== undefined
+        ? `${tipoLabel} de ${nomeCurto} definida para ${formatarMoeda(valEspecifico)}!`
+        : `${tipoLabel} de ${nomeCurto} voltou para o valor geral (${formatarMoeda(modalTaxaAtleta.valorGeral)})!`
+    );
+
+    setModalTaxaAtleta(null);
   };
 
   // Estatísticas globais da categoria selecionada
@@ -400,10 +570,9 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
           {(() => {
             const reg = getRegistro(atletaAtivo.id);
             const resumo = storageService.calcularResumoAtleta(atletaAtivo, competicoesNormalizadas, reg);
-            const valorMensalidade =
-              reg.valorMensalidadePadrao !== undefined && reg.valorMensalidadePadrao > 0
-                ? reg.valorMensalidadePadrao
-                : storageService.getValorMensalidadePadrao();
+            const valorMensalidadeGeral = storageService.getValorMensalidadePadrao();
+            const mensalidadeIsenta = Boolean(reg.mensalidadeIsenta);
+            const valorMensalidade = resolverValorMensalidadeAtleta(reg, valorMensalidadeGeral);
 
             const inscricoesAtleta = reg.inscricoes || [];
             const taxasJogoAtleta = reg.taxasJogo || [];
@@ -472,7 +641,9 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
                           {formatarMoeda(resumo.totalDevendo)}
                         </span>
                         <span className="text-[10px] text-rose-200/80 block mt-0.5">
-                          {12 - resumo.mensalidadesPagasCount} mensalidades + {taxasPendentesCount} taxas pendentes
+                          {mensalidadeIsenta
+                            ? `Mensalidade isenta + ${taxasPendentesCount} taxas pendentes`
+                            : `${12 - resumo.mensalidadesPagasCount} mensalidades + ${taxasPendentesCount} taxas pendentes`}
                         </span>
                       </div>
                     </div>
@@ -496,42 +667,66 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
 
                     <div className="flex items-center gap-2">
                       <div className="text-right">
-                        <span className="text-[10px] text-slate-400 block font-medium">Valor por Mês</span>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <span className="text-[10px] text-slate-400 font-medium">Valor por Mês</span>
+                          {mensalidadeIsenta && (
+                            <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 uppercase">
+                              ISENTO
+                            </span>
+                          )}
+                        </div>
                         <span className="text-sm font-bold font-mono text-slate-900 dark:text-white">
                           {formatarMoeda(valorMensalidade)}
                         </span>
                       </div>
                       <button
+                        type="button"
                         onClick={() => {
-                          setValorMensalidadeInput(String(valorMensalidade));
+                          setMensalidadeIsentaInput(mensalidadeIsenta);
+                          setValorMensalidadeInput(
+                            mensalidadeIsenta ? '0' : String(valorMensalidade)
+                          );
                           setIsModalMensalidadeOpen(true);
                         }}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                        title="Editar valor da mensalidade deste atleta"
+                        className="p-2 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                        title="Editar valor da mensalidade ou marcar ISENTO"
                       >
                         <Edit2 className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
 
+                  {mensalidadeIsenta && (
+                    <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-2">
+                      <span>Atleta ISENTO de mensalidade (R$ 0,00 — sem cobrança mensal).</span>
+                    </div>
+                  )}
+
                   {/* 12 Quadradinhos dos Meses */}
                   <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-12 gap-2.5">
                     {MESES_DO_ANO.map((mes) => {
-                      const estaPago = (reg.mensalidadesPagas || []).includes(mes.id);
+                      const estaPago = !mensalidadeIsenta && (reg.mensalidadesPagas || []).includes(mes.id);
                       return (
                         <button
                           key={mes.id}
                           type="button"
+                          disabled={mensalidadeIsenta}
                           onClick={() => handleToggleMes(atletaAtivo.id, mes.id)}
-                          className={`flex flex-col items-center justify-center p-3 rounded-xl border transition-all select-none active:scale-95 ${
-                            estaPago
-                              ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm ring-2 ring-emerald-400/40'
-                              : 'bg-slate-100 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                          className={`flex flex-col items-center justify-center p-3 rounded-xl border transition-all select-none ${
+                            mensalidadeIsenta
+                              ? 'bg-emerald-50/60 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-800/60 opacity-85 cursor-not-allowed'
+                              : estaPago
+                              ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm ring-2 ring-emerald-400/40 active:scale-95 cursor-pointer'
+                              : 'bg-slate-100 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 active:scale-95 cursor-pointer'
                           }`}
                         >
                           <span className="text-xs font-black tracking-wider">{mes.label}</span>
                           <div className="mt-1.5 flex items-center justify-center">
-                            {estaPago ? (
+                            {mensalidadeIsenta ? (
+                              <div className="w-5 h-5 rounded-full bg-emerald-100 dark:bg-emerald-900/60 flex items-center justify-center">
+                                <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300 stroke-[2.5]" />
+                              </div>
+                            ) : estaPago ? (
                               <div className="w-5 h-5 rounded-full bg-white/20 flex items-center justify-center">
                                 <Check className="w-3.5 h-3.5 text-white stroke-[3]" />
                               </div>
@@ -543,10 +738,14 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
                           </div>
                           <span
                             className={`text-[9px] font-bold mt-1.5 uppercase ${
-                              estaPago ? 'text-emerald-100' : 'text-slate-400'
+                              mensalidadeIsenta
+                                ? 'text-emerald-700 dark:text-emerald-300'
+                                : estaPago
+                                ? 'text-emerald-100'
+                                : 'text-slate-400'
                             }`}
                           >
-                            {estaPago ? 'PAGO' : 'PENDENTE'}
+                            {mensalidadeIsenta ? 'ISENTO' : estaPago ? 'PAGO' : 'PENDENTE'}
                           </span>
                         </button>
                       );
@@ -557,11 +756,15 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
                     <span>
                       Progresso Anual:{' '}
                       <strong className="text-slate-900 dark:text-white">
-                        {resumo.mensalidadesPagasCount} de 12 meses pagos
+                        {mensalidadeIsenta
+                          ? 'ISENTO (R$ 0,00)'
+                          : `${resumo.mensalidadesPagasCount} de 12 meses pagos`}
                       </strong>
                     </span>
                     <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold">
-                      {formatarMoeda(resumo.mensalidadesPagasCount * valorMensalidade)} pagos
+                      {mensalidadeIsenta
+                        ? 'R$ 0,00'
+                        : `${formatarMoeda(resumo.mensalidadesPagasCount * valorMensalidade)} pagos`}
                     </span>
                   </div>
                 </div>
@@ -610,57 +813,107 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
                       </div>
                     ) : (
                       <div className="space-y-2.5">
-                        {inscricoesAtleta.map((insc) => (
-                          <div
-                            key={insc.id}
-                            className={`p-3.5 sm:p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
-                              insc.pago
-                                ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800'
-                                : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800'
-                            }`}
-                          >
-                            <div className="space-y-0.5 min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-sm font-black text-slate-900 dark:text-white">
-                                  Taxa de Inscrição - {insc.competicaoNome}
+                        {inscricoesAtleta.map((insc) => {
+                          const compObj =
+                            (insc.competicaoId
+                              ? competicoesNormalizadas.find((c) => c.id === insc.competicaoId)
+                              : undefined) ||
+                            encontrarCompeticaoFinanceiro(
+                              competicoesNormalizadas,
+                              insc.competicaoNome,
+                              atletaAtivo.categoria
+                            );
+                          const valorGeralComp = compObj
+                            ? Number(compObj.valorInscricao ?? compObj.valor ?? 0) || 0
+                            : Number(insc.valor) || 0;
+                          const valorEfetivo = resolverValorInscricaoAtleta(
+                            insc,
+                            competicoesNormalizadas,
+                            atletaAtivo.categoria
+                          );
+                          const temValorEspecifico =
+                            !insc.isento &&
+                            insc.valorEspecifico !== undefined &&
+                            insc.valorEspecifico !== null;
+
+                          return (
+                            <div
+                              key={insc.id}
+                              className={`p-3.5 sm:p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
+                                insc.isento
+                                  ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/70'
+                                  : insc.pago
+                                  ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800'
+                                  : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800'
+                              }`}
+                            >
+                              <div className="space-y-0.5 min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-sm font-black text-slate-900 dark:text-white">
+                                    Taxa de Inscrição - {insc.competicaoNome}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase ${
+                                      insc.isento
+                                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                                        : insc.pago
+                                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                                        : 'bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200'
+                                    }`}
+                                  >
+                                    {insc.isento ? 'ISENTO' : insc.pago ? 'PAGO' : 'PENDENTE'}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                  {insc.isento
+                                    ? `Isento para este atleta · Geral: ${formatarMoeda(valorGeralComp)}`
+                                    : temValorEspecifico
+                                    ? `Valor específico do atleta · Geral: ${formatarMoeda(valorGeralComp)}`
+                                    : 'Valor geral da competição'}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                                <span className="text-base font-black font-mono text-slate-900 dark:text-white">
+                                  {formatarMoeda(valorEfetivo)}
                                 </span>
-                                <span
-                                  className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase ${
-                                    insc.pago
-                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
-                                      : 'bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200'
-                                  }`}
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleAbrirEditarTaxaAtleta('inscricao', insc, valorGeralComp)
+                                  }
+                                  className="p-2 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-white dark:hover:bg-slate-800 border border-transparent hover:border-slate-200 dark:hover:border-slate-700 transition-colors cursor-pointer"
+                                  title="Editar valor específico ou marcar ISENTO"
+                                  aria-label={`Editar inscrição ${insc.competicaoNome}`}
                                 >
-                                  {insc.pago ? 'PAGO' : 'PENDENTE'}
-                                </span>
+                                  <Edit2 className="w-4 h-4" />
+                                </button>
+
+                                {!insc.isento && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleInscricao(atletaAtivo.id, insc.id)}
+                                    className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                                      insc.pago
+                                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+                                        : 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 hover:bg-emerald-600 hover:text-white'
+                                    }`}
+                                  >
+                                    {insc.pago ? (
+                                      <>
+                                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                        <span>PAGO</span>
+                                      </>
+                                    ) : (
+                                      <span>Marcar PAGO</span>
+                                    )}
+                                  </button>
+                                )}
                               </div>
                             </div>
-
-                            <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                              <span className="text-base font-black font-mono text-slate-900 dark:text-white">
-                                {formatarMoeda(insc.valor)}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleToggleInscricao(atletaAtivo.id, insc.id)}
-                                className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                                  insc.pago
-                                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
-                                    : 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 hover:bg-emerald-600 hover:text-white'
-                                }`}
-                              >
-                                {insc.pago ? (
-                                  <>
-                                    <Check className="w-3.5 h-3.5 stroke-[3]" />
-                                    <span>PAGO</span>
-                                  </>
-                                ) : (
-                                  <span>Marcar PAGO</span>
-                                )}
-                              </button>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -684,60 +937,108 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
                       </div>
                     ) : (
                       <div className="space-y-2.5">
-                        {taxasJogoAtleta.map((taxa) => (
-                          <div
-                            key={taxa.id}
-                            className={`p-3.5 sm:p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
-                              taxa.pago
-                                ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800'
-                                : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800'
-                            }`}
-                          >
-                            <div className="space-y-0.5 min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-sm font-black text-slate-900 dark:text-white">
-                                  Taxa de Jogo - {taxa.competicaoNome}
-                                </span>
-                                <span
-                                  className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase ${
-                                    taxa.pago
-                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
-                                      : 'bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200'
-                                  }`}
-                                >
-                                  {taxa.pago ? 'PAGO' : 'PENDENTE'}
-                                </span>
-                              </div>
-                              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                                {taxa.dataJogo} · {taxa.adversario}
-                              </p>
-                            </div>
+                        {taxasJogoAtleta.map((taxa) => {
+                          const compObj =
+                            (taxa.competicaoId
+                              ? competicoesNormalizadas.find((c) => c.id === taxa.competicaoId)
+                              : undefined) ||
+                            encontrarCompeticaoFinanceiro(
+                              competicoesNormalizadas,
+                              taxa.competicaoNome,
+                              atletaAtivo.categoria
+                            );
+                          const valorGeralComp = compObj
+                            ? Number(compObj.valorJogo ?? 0) || 0
+                            : Number(taxa.valor) || 0;
+                          const valorEfetivo = resolverValorTaxaJogoAtleta(
+                            taxa,
+                            competicoesNormalizadas,
+                            atletaAtivo.categoria
+                          );
+                          const temValorEspecifico =
+                            !taxa.isento &&
+                            taxa.valorEspecifico !== undefined &&
+                            taxa.valorEspecifico !== null;
 
-                            <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                              <span className="text-base font-black font-mono text-slate-900 dark:text-white">
-                                {formatarMoeda(taxa.valor)}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleToggleTaxaJogo(atletaAtivo.id, taxa.id)}
-                                className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                                  taxa.pago
-                                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
-                                    : 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 hover:bg-emerald-600 hover:text-white'
-                                }`}
-                              >
-                                {taxa.pago ? (
-                                  <>
-                                    <Check className="w-3.5 h-3.5 stroke-[3]" />
-                                    <span>PAGO</span>
-                                  </>
-                                ) : (
-                                  <span>Marcar PAGO</span>
+                          return (
+                            <div
+                              key={taxa.id}
+                              className={`p-3.5 sm:p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
+                                taxa.isento
+                                  ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/70'
+                                  : taxa.pago
+                                  ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800'
+                                  : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800'
+                              }`}
+                            >
+                              <div className="space-y-0.5 min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-sm font-black text-slate-900 dark:text-white">
+                                    Taxa de Jogo - {taxa.competicaoNome}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase ${
+                                      taxa.isento
+                                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                                        : taxa.pago
+                                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                                        : 'bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200'
+                                    }`}
+                                  >
+                                    {taxa.isento ? 'ISENTO' : taxa.pago ? 'PAGO' : 'PENDENTE'}
+                                  </span>
+                                </div>
+                                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                  {taxa.dataJogo} · {taxa.adversario}
+                                  {taxa.isento
+                                    ? ` · Isento (Geral: ${formatarMoeda(valorGeralComp)})`
+                                    : temValorEspecifico
+                                    ? ` · Valor específico (Geral: ${formatarMoeda(valorGeralComp)})`
+                                    : ''}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                                <span className="text-base font-black font-mono text-slate-900 dark:text-white">
+                                  {formatarMoeda(valorEfetivo)}
+                                </span>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleAbrirEditarTaxaAtleta('taxa_jogo', taxa, valorGeralComp)
+                                  }
+                                  className="p-2 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-white dark:hover:bg-slate-800 border border-transparent hover:border-slate-200 dark:hover:border-slate-700 transition-colors cursor-pointer"
+                                  title="Editar valor específico ou marcar ISENTO"
+                                  aria-label={`Editar taxa de jogo ${taxa.competicaoNome}`}
+                                >
+                                  <Edit2 className="w-4 h-4" />
+                                </button>
+
+                                {!taxa.isento && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleTaxaJogo(atletaAtivo.id, taxa.id)}
+                                    className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                                      taxa.pago
+                                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+                                        : 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 hover:bg-emerald-600 hover:text-white'
+                                    }`}
+                                  >
+                                    {taxa.pago ? (
+                                      <>
+                                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                        <span>PAGO</span>
+                                      </>
+                                    ) : (
+                                      <span>Marcar PAGO</span>
+                                    )}
+                                  </button>
                                 )}
-                              </button>
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -1161,7 +1462,9 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-300">
                             <span className="w-2 h-2 rounded-full bg-blue-600" />
-                            {resumo.mensalidadesPagasCount} de {resumo.mensalidadesTotalCount} mensalidades pagas
+                            {reg.mensalidadeIsenta
+                              ? 'Mensalidade: ISENTO (R$ 0,00)'
+                              : `${resumo.mensalidadesPagasCount} de ${resumo.mensalidadesTotalCount} mensalidades pagas`}
                           </span>
                           <span className="text-slate-300 dark:text-slate-700">·</span>
                           <span className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-300">
@@ -1285,7 +1588,7 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
 
               {itemEditando && (
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700">
-                  Os novos valores valem para débitos futuros; débitos já gerados mantêm o valor anterior.
+                  Os novos valores atualizam automaticamente todos os atletas que usam o valor geral (atletas com valor específico ou isenção não são alterados).
                 </p>
               )}
 
@@ -1309,11 +1612,12 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
         </div>
       )}
 
-      {/* MODAL: EDITAR VALOR DA MENSALIDADE */}
+      {/* MODAL: EDITAR VALOR DA MENSALIDADE (COM BOTÃO ISENTO) */}
       {isModalMensalidadeOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150 no-print">
           <div className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-6 relative">
             <button
+              type="button"
               onClick={() => setIsModalMensalidadeOpen(false)}
               className="absolute top-4 right-4 p-2 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
             >
@@ -1326,9 +1630,9 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
               </div>
               <div>
                 <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                  Editar Valor da Mensalidade
+                  Editar Mensalidade
                 </h3>
-                <p className="text-base text-slate-500 dark:text-slate-400">
+                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
                   {atletaAtivo
                     ? `Valor cobrado por mês de ${atletaAtivo.nome.split(' ')[0]}`
                     : 'Valor padrão por mês para os atletas'}
@@ -1337,20 +1641,71 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
             </div>
 
             <form onSubmit={handleSalvarValorMensalidade} className="space-y-4">
+              {atletaAtivo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const proximo = !mensalidadeIsentaInput;
+                    setMensalidadeIsentaInput(proximo);
+                    if (proximo) {
+                      setValorMensalidadeInput('0');
+                    } else if (valorMensalidadeInput === '0') {
+                      setValorMensalidadeInput(String(storageService.getValorMensalidadePadrao()));
+                    }
+                  }}
+                  className={`w-full min-h-[46px] px-4 py-2.5 rounded-xl text-sm font-black uppercase tracking-wide border-2 flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                    mensalidadeIsentaInput
+                      ? 'bg-emerald-600 border-emerald-600 text-white shadow-sm'
+                      : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-500'
+                  }`}
+                >
+                  <span>ISENTO (R$ 0,00 · Não cobra)</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-xs font-black ${
+                      mensalidadeIsentaInput
+                        ? 'bg-white/20 text-white'
+                        : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {mensalidadeIsentaInput ? 'LIGADO' : 'DESLIGADO'}
+                  </span>
+                </button>
+              )}
+
               <div>
-                <label className="block text-base font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Valor da Mensalidade (R$)
+                <label className="block text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Valor específico da Mensalidade (R$)
                 </label>
                 <input
                   type="number"
                   step="0.01"
                   min="0"
-                  required
-                  value={valorMensalidadeInput}
+                  disabled={mensalidadeIsentaInput}
+                  value={mensalidadeIsentaInput ? '0' : valorMensalidadeInput}
                   onChange={(e) => setValorMensalidadeInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono font-bold"
+                  placeholder={`Geral: ${formatarMoeda(storageService.getValorMensalidadePadrao())}`}
+                  className={`w-full px-3.5 py-2.5 text-lg border rounded-lg font-mono font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+                    mensalidadeIsentaInput
+                      ? 'bg-slate-100 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-400 cursor-not-allowed'
+                      : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white'
+                  }`}
                 />
+                {atletaAtivo && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                    Valor geral padrão: {formatarMoeda(storageService.getValorMensalidadePadrao())}. Altera apenas este atleta.
+                  </p>
+                )}
               </div>
+
+              {atletaAtivo && (
+                <button
+                  type="button"
+                  onClick={handleUsarValorGeralMensalidade}
+                  className="w-full py-2 px-3 rounded-lg text-xs font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200 dark:border-blue-800 transition cursor-pointer"
+                >
+                  Usar valor geral ({formatarMoeda(storageService.getValorMensalidadePadrao())})
+                </button>
+              )}
 
               <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <button
@@ -1364,7 +1719,123 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
                   type="submit"
                   className="min-h-[44px] px-5 py-2.5 text-[15px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition-all cursor-pointer"
                 >
-                  Salvar Valor
+                  Salvar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: EDITAR TAXA DE INSCRIÇÃO OU TAXA DE JOGO INDIVIDUAL DO ATLETA */}
+      {modalTaxaAtleta && atletaAtivo && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150 no-print">
+          <div className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-6 relative">
+            <button
+              type="button"
+              onClick={() => setModalTaxaAtleta(null)}
+              className="absolute top-4 right-4 p-2 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                <Trophy className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white leading-tight">
+                  {modalTaxaAtleta.tipo === 'inscricao'
+                    ? 'Editar Taxa de Inscrição'
+                    : 'Editar Taxa de Jogo'}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                  {atletaAtivo.nome.split(' ')[0]} · {modalTaxaAtleta.competicaoNome}
+                </p>
+                {modalTaxaAtleta.subtitulo && (
+                  <p className="text-[11px] text-slate-400 truncate">{modalTaxaAtleta.subtitulo}</p>
+                )}
+              </div>
+            </div>
+
+            <div className="mb-4 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300">
+              Valor geral da competição:{' '}
+              <strong className="font-mono text-slate-900 dark:text-white">
+                {formatarMoeda(modalTaxaAtleta.valorGeral)}
+              </strong>
+              <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                O valor específico substitui o geral e altera apenas este atleta.
+              </span>
+            </div>
+
+            <form onSubmit={(e) => handleSalvarTaxaAtleta(e, false)} className="space-y-4">
+              <button
+                type="button"
+                onClick={() => {
+                  const proximo = !taxaAtletaIsentoInput;
+                  setTaxaAtletaIsentoInput(proximo);
+                }}
+                className={`w-full min-h-[46px] px-4 py-2.5 rounded-xl text-sm font-black uppercase tracking-wide border-2 flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                  taxaAtletaIsentoInput
+                    ? 'bg-emerald-600 border-emerald-600 text-white shadow-sm'
+                    : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-500'
+                }`}
+              >
+                <span>ISENTO (R$ 0,00)</span>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-xs font-black ${
+                    taxaAtletaIsentoInput
+                      ? 'bg-white/20 text-white'
+                      : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {taxaAtletaIsentoInput ? 'LIGADO' : 'DESLIGADO'}
+                </span>
+              </button>
+
+              <div>
+                <label className="block text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Valor específico para este atleta (R$)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  disabled={taxaAtletaIsentoInput}
+                  value={taxaAtletaIsentoInput ? '0' : taxaAtletaValorInput}
+                  onChange={(e) => setTaxaAtletaValorInput(e.target.value)}
+                  placeholder={`Deixe vazio para usar geral (${formatarMoeda(modalTaxaAtleta.valorGeral)})`}
+                  className={`w-full px-3.5 py-2.5 text-base border rounded-lg font-mono font-bold focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                    taxaAtletaIsentoInput
+                      ? 'bg-slate-100 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-400 cursor-not-allowed'
+                      : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white'
+                  }`}
+                />
+              </div>
+
+              {(taxaAtletaIsentoInput || taxaAtletaValorInput.trim() !== '') && (
+                <button
+                  type="button"
+                  onClick={(e) => handleSalvarTaxaAtleta(e, true)}
+                  className="w-full py-2 px-3 rounded-lg text-xs font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200 dark:border-blue-800 transition cursor-pointer"
+                >
+                  Usar valor geral ({formatarMoeda(modalTaxaAtleta.valorGeral)})
+                </button>
+              )}
+
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setModalTaxaAtleta(null)}
+                  className="min-h-[44px] px-4 py-2.5 text-[15px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[44px] px-5 py-2.5 text-[15px] font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-all cursor-pointer"
+                >
+                  Salvar
                 </button>
               </div>
             </form>

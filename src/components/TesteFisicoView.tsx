@@ -13,21 +13,34 @@ import {
   Search,
   UserPlus,
   Check,
+  Ruler,
+  Hash,
+  ClipboardList,
 } from 'lucide-react';
-import { Atleta, PosicaoAtleta, TesteFisicoAtleta } from '../types';
+import {
+  Atleta,
+  PosicaoAtleta,
+  TesteFisicoAtleta,
+  ModeloTesteFisico,
+  TipoMedidaTesteFisico,
+  ResultadoTestePersonalizado,
+} from '../types';
 import { getDataAtualBrasil, formatarDataExibicao } from '../utils/dateUtils';
 import { POSICOES_CAMPO_OPTIONS } from './FormularioAtletaCadastro';
 
 const STORAGE_KEY_TESTEFISICO_CATEGORIA = 'mastersoccer_testefisico_categoria_v1';
 
-type AbaTesteFisico = 'velocidade' | 'salto' | 'yoyo' | 'agilidade';
+type AbaTesteFisico = string;
 
 interface TesteFisicoViewProps {
   atletas: Atleta[];
   testesFisicos: TesteFisicoAtleta[];
+  modelosTestes: ModeloTesteFisico[];
   categorias: string[];
   onSalvarTeste: (teste: TesteFisicoAtleta) => void;
   onExcluirTeste: (id: string) => void;
+  onSalvarModeloTeste: (modelo: ModeloTesteFisico) => void;
+  onExcluirModeloTeste: (id: string) => void;
   onCadastrarAtletaRapido?: (dados: {
     nome: string;
     categoria: string;
@@ -61,9 +74,12 @@ const normalizarBusca = (txt: string): string =>
 export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
   atletas,
   testesFisicos,
+  modelosTestes,
   categorias,
   onSalvarTeste,
   onExcluirTeste,
+  onSalvarModeloTeste,
+  onExcluirModeloTeste,
   onCadastrarAtletaRapido,
 }) => {
   const [categoriaFiltro, setCategoriaFiltro] = useState<string>(() => {
@@ -137,17 +153,26 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
   const [saltoVertical, setSaltoVertical] = useState<string>('');
   const [resistenciaYoYo, setResistenciaYoYo] = useState<string>('');
   const [agilidadeSeg, setAgilidadeSeg] = useState<string>('');
+  const [resultadosCustomInput, setResultadosCustomInput] = useState<Record<string, string>>({});
   const [observacoes, setObservacoes] = useState('');
   const [avaliador, setAvaliador] = useState('Prep. Físico');
   const [erro, setErro] = useState('');
 
-  // Cronômetros independentes por aba (Velocidade 30m, Yo-Yo, Agilidade)
-  const [cronoMs, setCronoMs] = useState<Record<'velocidade' | 'yoyo' | 'agilidade', number>>({
+  // Modal de criação de novo modelo de teste físico do zero
+  const [isNovoModeloOpen, setIsNovoModeloOpen] = useState(false);
+  const [novoModeloNome, setNovoModeloNome] = useState('');
+  const [novoModeloTipo, setNovoModeloTipo] = useState<TipoMedidaTesteFisico>('cronometro');
+  const [novoModeloUnidadeDist, setNovoModeloUnidadeDist] = useState<'cm' | 'm'>('cm');
+  const [erroNovoModelo, setErroNovoModelo] = useState('');
+  const [modeloParaExcluir, setModeloParaExcluir] = useState<ModeloTesteFisico | null>(null);
+
+  // Cronômetros independentes por aba (padrões + qualquer teste personalizado de cronômetro)
+  const [cronoMs, setCronoMs] = useState<Record<string, number>>({
     velocidade: 0,
     yoyo: 0,
     agilidade: 0,
   });
-  const [cronoRodando, setCronoRodando] = useState<'velocidade' | 'yoyo' | 'agilidade' | null>(null);
+  const [cronoRodando, setCronoRodando] = useState<string | null>(null);
   const cronoInicioRef = useRef<number>(0);
   const cronoBaseRef = useRef<number>(0);
 
@@ -155,7 +180,7 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
     if (!cronoRodando) return;
     const chave = cronoRodando;
     cronoInicioRef.current = performance.now();
-    cronoBaseRef.current = cronoMs[chave];
+    cronoBaseRef.current = cronoMs[chave] || 0;
 
     const id = window.setInterval(() => {
       const decorrido = performance.now() - cronoInicioRef.current;
@@ -175,7 +200,7 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
     }
   }, [isModalOpen]);
 
-  const iniciarCronometro = (chave: 'velocidade' | 'yoyo' | 'agilidade') => {
+  const iniciarCronometro = (chave: string) => {
     setCronoRodando(chave);
   };
 
@@ -190,7 +215,7 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
     setCronoRodando(null);
   };
 
-  const zerarCronometro = (chave: 'velocidade' | 'yoyo' | 'agilidade') => {
+  const zerarCronometro = (chave: string) => {
     if (cronoRodando === chave) {
       setCronoRodando(null);
     }
@@ -200,8 +225,8 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
     }));
   };
 
-  const obterSegundosCronometro = (chave: 'velocidade' | 'yoyo' | 'agilidade'): string => {
-    let totalMs = cronoMs[chave];
+  const obterSegundosCronometro = (chave: string): string => {
+    let totalMs = cronoMs[chave] || 0;
     if (cronoRodando === chave) {
       totalMs = cronoBaseRef.current + (performance.now() - cronoInicioRef.current);
       setCronoMs((prev) => ({ ...prev, [chave]: totalMs }));
@@ -270,7 +295,50 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
     [testesFisicos, categoriaFiltro]
   );
 
-  const handleAbrirNovoTeste = (atletaPre?: Atleta) => {
+  const handleAbrirNovoModelo = () => {
+    setNovoModeloNome('');
+    setNovoModeloTipo('cronometro');
+    setNovoModeloUnidadeDist('cm');
+    setErroNovoModelo('');
+    setIsNovoModeloOpen(true);
+  };
+
+  const handleSalvarNovoModelo = (e: React.FormEvent) => {
+    e.preventDefault();
+    const nomeLimpo = novoModeloNome.trim();
+    if (!nomeLimpo) {
+      setErroNovoModelo('Digite o nome do novo teste físico.');
+      return;
+    }
+
+    const jaExiste = modelosTestes.some(
+      (m) => normalizarBusca(m.nome) === normalizarBusca(nomeLimpo)
+    );
+    if (jaExiste) {
+      setErroNovoModelo('Já existe um teste salvo com esse nome.');
+      return;
+    }
+
+    const unidadeFinal =
+      novoModeloTipo === 'cronometro'
+        ? 's'
+        : novoModeloTipo === 'distancia'
+        ? novoModeloUnidadeDist
+        : 'rep';
+
+    const novoModelo: ModeloTesteFisico = {
+      id: `custom_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      nome: nomeLimpo,
+      tipoMedida: novoModeloTipo,
+      unidade: unidadeFinal,
+      criadoEm: new Date().toISOString(),
+    };
+
+    onSalvarModeloTeste(novoModelo);
+    setIsNovoModeloOpen(false);
+  };
+
+  const handleAbrirNovoTeste = (atletaPre?: Atleta, abaInicial?: string) => {
     setTesteEditando(null);
     setAtletaId(atletaPre?.id || '');
     setCategoriaModalFiltro(
@@ -287,10 +355,11 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
     setSaltoVertical('');
     setResistenciaYoYo('');
     setAgilidadeSeg('');
+    setResultadosCustomInput({});
     setObservacoes('');
     setAvaliador('Prep. Físico');
     setErro('');
-    setAbaTesteAtiva('velocidade');
+    setAbaTesteAtiva(abaInicial || 'velocidade');
     setCronoRodando(null);
     setCronoMs({ velocidade: 0, yoyo: 0, agilidade: 0 });
     setIsModalOpen(true);
@@ -323,6 +392,17 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
     setSaltoVertical(teste.saltoVertical !== undefined ? String(teste.saltoVertical) : '');
     setResistenciaYoYo(teste.resistenciaYoYo !== undefined ? String(teste.resistenciaYoYo) : '');
     setAgilidadeSeg(teste.agilidadeShuttle !== undefined ? String(teste.agilidadeShuttle) : '');
+
+    const customInicial: Record<string, string> = {};
+    if (teste.resultadosPersonalizados) {
+      Object.entries(teste.resultadosPersonalizados).forEach(([id, res]) => {
+        if (res && res.valor !== undefined && !isNaN(Number(res.valor))) {
+          customInicial[id] = String(res.valor);
+        }
+      });
+    }
+    setResultadosCustomInput(customInicial);
+
     setObservacoes(teste.observacoes || '');
     setAvaliador(teste.avaliador || 'Prep. Físico');
     setErro('');
@@ -353,6 +433,32 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
     const yoyoNum = parseNumeroOpcional(resistenciaYoYo);
     const agilidadeNum = parseNumeroOpcional(agilidadeSeg);
 
+    const resultadosPersonalizados: Record<string, ResultadoTestePersonalizado> = {};
+    modelosTestes.forEach((modelo) => {
+      const val = parseNumeroOpcional(resultadosCustomInput[modelo.id] || '');
+      if (val !== undefined) {
+        resultadosPersonalizados[modelo.id] = {
+          testeId: modelo.id,
+          nome: modelo.nome,
+          tipoMedida: modelo.tipoMedida,
+          unidade: modelo.unidade,
+          valor: val,
+        };
+      }
+    });
+
+    if (testeEditando?.resultadosPersonalizados) {
+      Object.entries(testeEditando.resultadosPersonalizados).forEach(([id, res]) => {
+        const existeNoCatalogo = modelosTestes.some((m) => m.id === id);
+        if (!existeNoCatalogo) {
+          const valEditado = parseNumeroOpcional(resultadosCustomInput[id] || '');
+          if (valEditado !== undefined) {
+            resultadosPersonalizados[id] = { ...res, valor: valEditado };
+          }
+        }
+      });
+    }
+
     const novoTeste: TesteFisicoAtleta = {
       id: testeEditando ? testeEditando.id : `tf-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       atletaId,
@@ -368,6 +474,9 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
       agilidadeShuttle: agilidadeNum,
       estatura: atletaObj?.altura,
       massaCorporal: atletaObj?.peso,
+      ...(Object.keys(resultadosPersonalizados).length > 0
+        ? { resultadosPersonalizados }
+        : {}),
       observacoes: observacoes.trim(),
       avaliador: avaliador.trim() || 'Preparação Física',
     };
@@ -444,15 +553,117 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => handleAbrirNovoTeste()}
-          style={{ backgroundColor: '#2563eb', color: '#ffffff' }}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-extrabold hover:bg-blue-700 active:scale-98 rounded-xl shadow-xs transition-all whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Plus className="w-4 h-4 text-amber-300" />
-          <span>+ Novo Teste Físico</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleAbrirNovoModelo}
+            style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
+            className="inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-extrabold hover:opacity-95 active:scale-98 rounded-xl shadow-xs transition-all whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="w-4 h-4 text-white" />
+            <span>Adicionar Novo Teste</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleAbrirNovoTeste()}
+            style={{ backgroundColor: '#2563eb', color: '#ffffff' }}
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-extrabold hover:bg-blue-700 active:scale-98 rounded-xl shadow-xs transition-all whitespace-nowrap cursor-pointer"
+          >
+            <Activity className="w-4 h-4 text-amber-300" />
+            <span>Avaliar Atleta</span>
+          </button>
+        </div>
+      </div>
+
+      {/* LISTA DE TESTES SALVOS (DISPONÍVEIS PARA TODOS OS ATLETAS) */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ClipboardList className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+              Testes Salvos ({4 + modelosTestes.length})
+            </h3>
+          </div>
+          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            Disponíveis para avaliar todos os atletas
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {[
+            { id: 'velocidade', nome: 'Velocidade 30m', tipoLabel: 'Cronômetro (s)', custom: false },
+            { id: 'salto', nome: 'Salto Vertical', tipoLabel: 'Distância (cm)', custom: false },
+            { id: 'yoyo', nome: 'Yo-Yo', tipoLabel: 'Cronômetro / Distância (m)', custom: false },
+            { id: 'agilidade', nome: 'Agilidade', tipoLabel: 'Cronômetro (s)', custom: false },
+          ].map((tPadrao) => (
+            <button
+              key={tPadrao.id}
+              type="button"
+              onClick={() => handleAbrirNovoTeste(undefined, tPadrao.id)}
+              className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 hover:border-blue-400 dark:hover:border-blue-600 hover:bg-blue-50/60 dark:hover:bg-blue-950/30 text-left transition cursor-pointer group"
+            >
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                  {tPadrao.nome}
+                </div>
+                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+                  {tPadrao.tipoLabel}
+                </div>
+              </div>
+              <span className="text-[11px] font-extrabold text-blue-600 dark:text-blue-400 shrink-0 group-hover:underline">
+                Avaliar
+              </span>
+            </button>
+          ))}
+
+          {modelosTestes.map((modelo) => {
+            const labelTipo =
+              modelo.tipoMedida === 'cronometro'
+                ? 'Cronômetro (s)'
+                : modelo.tipoMedida === 'distancia'
+                ? `Distância (${modelo.unidade || 'cm'})`
+                : 'Número / Repetição';
+
+            return (
+              <div
+                key={modelo.id}
+                className="flex items-center justify-between gap-2 p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 hover:border-emerald-400 transition"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleAbrirNovoTeste(undefined, modelo.id)}
+                  className="flex-1 min-w-0 text-left cursor-pointer"
+                >
+                  <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                    {modelo.nome}
+                  </div>
+                  <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 truncate">
+                    {labelTipo}
+                  </div>
+                </button>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleAbrirNovoTeste(undefined, modelo.id)}
+                    className="px-2 py-1 text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300 bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-900/50 cursor-pointer"
+                  >
+                    Testar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModeloParaExcluir(modelo)}
+                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                    title={`Excluir teste ${modelo.nome}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* 1. ABAS DE CATEGORIA GRANDES (iguais às abas de DESEMPENHO DA EQUIPE no Painel) */}
@@ -500,7 +711,7 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
 
         {testesFiltrados.length === 0 ? (
           <div className="p-8 text-center bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 text-slate-500 text-sm">
-            Nenhum teste físico registrado nesta categoria. Clique em "+ Novo Teste Físico".
+            Nenhum teste físico registrado nesta categoria. Clique em "Avaliar Atleta".
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -509,6 +720,31 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
               const temDuasTentativas =
                 teste.velocidadeTentativa1 !== undefined &&
                 teste.velocidadeTentativa2 !== undefined;
+
+              const customCards = modelosTestes.map((modelo) => {
+                const salvo = teste.resultadosPersonalizados?.[modelo.id];
+                return {
+                  id: modelo.id,
+                  nome: modelo.nome,
+                  tipoMedida: modelo.tipoMedida,
+                  unidade: modelo.unidade,
+                  valor: salvo?.valor,
+                };
+              });
+
+              if (teste.resultadosPersonalizados) {
+                Object.values(teste.resultadosPersonalizados).forEach((res) => {
+                  if (!customCards.some((c) => c.id === res.testeId)) {
+                    customCards.push({
+                      id: res.testeId,
+                      nome: res.nome,
+                      tipoMedida: res.tipoMedida,
+                      unidade: res.unidade,
+                      valor: res.valor,
+                    });
+                  }
+                });
+              }
 
               return (
                 <div
@@ -560,7 +796,7 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Grid de Índices Físicos (Velocidade 30m média, Salto Vertical, Yo-Yo, Agilidade) */}
+                  {/* Grid de Índices Físicos (Padrões + Personalizados) */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
                     <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
                       <span className="text-[10px] text-slate-500 dark:text-slate-400 block font-bold">
@@ -602,6 +838,31 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
                         {teste.agilidadeShuttle !== undefined ? `${teste.agilidadeShuttle}s` : '-'}
                       </span>
                     </div>
+
+                    {customCards.map((c) => {
+                      const formatado =
+                        c.valor === undefined
+                          ? '-'
+                          : c.tipoMedida === 'cronometro'
+                          ? `${c.valor}s`
+                          : c.tipoMedida === 'distancia'
+                          ? `${c.valor} ${c.unidade || 'cm'}`
+                          : `${c.valor}`;
+
+                      return (
+                        <div
+                          key={c.id}
+                          className="p-2.5 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/60"
+                        >
+                          <span className="text-[10px] text-slate-600 dark:text-slate-300 block font-bold uppercase truncate">
+                            {c.nome}
+                          </span>
+                          <span className="text-sm font-black font-mono text-emerald-700 dark:text-emerald-300">
+                            {formatado}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
 
                   {teste.observacoes && (
@@ -626,7 +887,7 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
               <div className="flex items-center gap-2.5">
                 <Activity className="w-5 h-5 text-blue-600" />
                 <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
-                  {testeEditando ? 'Editar Teste Físico' : 'Novo Teste Físico'}
+                  {testeEditando ? 'Editar Avaliação Física' : 'Avaliar Atleta'}
                 </h3>
               </div>
               <button
@@ -892,20 +1153,23 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
                 </div>
               </div>
 
-              {/* 3. ABAS DOS TESTES - UM DE CADA VEZ */}
+              {/* 3. ABAS DOS TESTES - UM DE CADA VEZ (PADRÕES + CRIADOS PELO TREINADOR) */}
               <div className="space-y-3">
                 <span className="block text-xs font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                   Escolha o teste para lançar:
                 </span>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {(
-                    [
-                      { id: 'velocidade', label: 'Velocidade 30m' },
-                      { id: 'salto', label: 'Salto Vertical' },
-                      { id: 'yoyo', label: 'Yo-Yo' },
-                      { id: 'agilidade', label: 'Agilidade' },
-                    ] as { id: AbaTesteFisico; label: string }[]
-                  ).map((aba) => {
+                  {[
+                    { id: 'velocidade', label: 'Velocidade 30m', custom: false },
+                    { id: 'salto', label: 'Salto Vertical', custom: false },
+                    { id: 'yoyo', label: 'Yo-Yo', custom: false },
+                    { id: 'agilidade', label: 'Agilidade', custom: false },
+                    ...modelosTestes.map((m) => ({
+                      id: m.id,
+                      label: m.nome,
+                      custom: true,
+                    })),
+                  ].map((aba) => {
                     const ativa = abaTesteAtiva === aba.id;
                     return (
                       <button
@@ -917,11 +1181,14 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
                             ? { backgroundColor: '#2563eb', color: '#ffffff' }
                             : undefined
                         }
-                        className={`min-h-[44px] px-2.5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer text-center ${
+                        className={`min-h-[44px] px-2.5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer text-center truncate ${
                           ativa
                             ? 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-400/40'
+                            : aba.custom
+                            ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 hover:bg-emerald-100 dark:hover:bg-emerald-900/50'
                             : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
                         }`}
+                        title={aba.label}
                       >
                         {aba.label}
                       </button>
@@ -1192,6 +1459,136 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
                 </div>
               )}
 
+              {(() => {
+                const modeloAtivo = modelosTestes.find((m) => m.id === abaTesteAtiva);
+                if (!modeloAtivo) return null;
+
+                const valorAtual = resultadosCustomInput[modeloAtivo.id] || '';
+                const atualizarValor = (novoValor: string) =>
+                  setResultadosCustomInput((prev) => ({
+                    ...prev,
+                    [modeloAtivo.id]: novoValor,
+                  }));
+
+                if (modeloAtivo.tipoMedida === 'cronometro') {
+                  return (
+                    <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border-2 border-emerald-200 dark:border-emerald-900/60 space-y-4">
+                      <span className="text-xs font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                        <Timer className="w-4 h-4" />
+                        {modeloAtivo.nome} — Cronômetro & Tempo
+                      </span>
+
+                      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 py-4 px-4 text-center shadow-2xs space-y-3">
+                        <div className="text-4xl sm:text-5xl font-mono font-black tracking-tight text-slate-900 dark:text-white tabular-nums">
+                          {formatarCronometro(cronoMs[modeloAtivo.id] || 0)}
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => iniciarCronometro(modeloAtivo.id)}
+                            style={{ backgroundColor: '#2563eb', color: '#ffffff' }}
+                            className="min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-black shadow-xs hover:opacity-95 active:scale-98 transition flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Play className="w-4 h-4 fill-current" />
+                            <span>INICIAR</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={pararCronometro}
+                            style={{ backgroundColor: '#dc2626', color: '#ffffff' }}
+                            className="min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-black shadow-xs hover:opacity-95 active:scale-98 transition flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Square className="w-4 h-4 fill-current" />
+                            <span>PARAR</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => zerarCronometro(modeloAtivo.id)}
+                            className="min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-black bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-white active:scale-98 transition flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <RotateCcw className="w-4 h-4" />
+                            <span>ZERAR</span>
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => atualizarValor(obterSegundosCronometro(modeloAtivo.id))}
+                          className="w-full min-h-[42px] px-3 py-2 rounded-xl text-xs font-extrabold bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 transition flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Salvar resultado do cronômetro</span>
+                        </button>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                          {modeloAtivo.nome} (seg)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={valorAtual}
+                          onChange={(e) => atualizarValor(e.target.value)}
+                          placeholder="Digite o tempo em segundos (ex: 4.50)"
+                          className="w-full h-12 px-3.5 py-2 text-base font-mono font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (modeloAtivo.tipoMedida === 'distancia') {
+                  const unid = modeloAtivo.unidade || 'cm';
+                  return (
+                    <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border-2 border-emerald-200 dark:border-emerald-900/60 space-y-3">
+                      <span className="text-xs font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                        <Ruler className="w-4 h-4" />
+                        {modeloAtivo.nome} — Distância ({unid})
+                      </span>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                          {modeloAtivo.nome} ({unid})
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={valorAtual}
+                          onChange={(e) => atualizarValor(e.target.value)}
+                          placeholder={
+                            unid === 'm'
+                              ? 'Digite a distância em metros (ex: 2.35)'
+                              : 'Digite a distância em cm (ex: 48)'
+                          }
+                          className="w-full h-12 px-3.5 py-2 text-base font-mono font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border-2 border-emerald-200 dark:border-emerald-900/60 space-y-3">
+                    <span className="text-xs font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                      <Hash className="w-4 h-4" />
+                      {modeloAtivo.nome} — Número / Repetição
+                    </span>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                        {modeloAtivo.nome} (quantidade)
+                      </label>
+                      <input
+                        type="number"
+                        step="1"
+                        value={valorAtual}
+                        onChange={(e) => atualizarValor(e.target.value)}
+                        placeholder="Digite a quantidade / repetições (ex: 30)"
+                        className="w-full h-12 px-3.5 py-2 text-base font-mono font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* RESUMO DOS RESULTADOS EMBAIXO */}
               <div className="space-y-2">
                 <span className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -1241,6 +1638,32 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
                         : '-'}
                     </span>
                   </div>
+
+                  {modelosTestes.map((modelo) => {
+                    const num = parseNumeroOpcional(resultadosCustomInput[modelo.id] || '');
+                    const texto =
+                      num === undefined
+                        ? '-'
+                        : modelo.tipoMedida === 'cronometro'
+                        ? `${num}s`
+                        : modelo.tipoMedida === 'distancia'
+                        ? `${num} ${modelo.unidade || 'cm'}`
+                        : `${num}`;
+
+                    return (
+                      <div
+                        key={modelo.id}
+                        className="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800"
+                      >
+                        <span className="text-[10px] text-slate-600 dark:text-slate-300 block font-bold uppercase truncate">
+                          {modelo.nome}
+                        </span>
+                        <span className="text-sm font-black font-mono text-emerald-700 dark:text-emerald-300">
+                          {texto}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1399,6 +1822,240 @@ export const TesteFisicoView: React.FC<TesteFisicoViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Criar Novo Teste Físico do Zero */}
+      {isNovoModeloOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-xs overflow-y-auto">
+          <div className="relative w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden my-4">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50">
+              <div>
+                <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+                  Adicionar Novo Teste
+                </h3>
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  O teste salvo ficará disponível para todos os atletas.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsNovoModeloOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSalvarNovoModelo} className="p-5 space-y-5">
+              {erroNovoModelo && (
+                <div className="p-3 text-xs font-bold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl">
+                  {erroNovoModelo}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
+                  Nome do Teste *
+                </label>
+                <input
+                  type="text"
+                  value={novoModeloNome}
+                  onChange={(e) => {
+                    setNovoModeloNome(e.target.value);
+                    if (erroNovoModelo) setErroNovoModelo('');
+                  }}
+                  placeholder="Ex: Teste S, Impulsão Horizontal, Flexões..."
+                  autoFocus
+                  className="w-full h-11 px-3.5 py-2 text-sm font-bold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  required
+                />
+              </div>
+
+              <div className="space-y-2.5">
+                <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  Tipo de Medida *
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => setNovoModeloTipo('cronometro')}
+                  className={`w-full p-3.5 rounded-xl border-2 text-left transition flex items-start gap-3 cursor-pointer ${
+                    novoModeloTipo === 'cronometro'
+                      ? 'border-blue-600 bg-blue-50/80 dark:bg-blue-950/40'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300'
+                  }`}
+                >
+                  <div
+                    className={`p-2 rounded-lg shrink-0 ${
+                      novoModeloTipo === 'cronometro'
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <Timer className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-black text-slate-900 dark:text-white">
+                      CRONÔMETRO
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      Para testes de tempo (ex: velocidade, agilidade, Teste S)
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setNovoModeloTipo('distancia')}
+                  className={`w-full p-3.5 rounded-xl border-2 text-left transition flex items-start gap-3 cursor-pointer ${
+                    novoModeloTipo === 'distancia'
+                      ? 'border-emerald-600 bg-emerald-50/80 dark:bg-emerald-950/40'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300'
+                  }`}
+                >
+                  <div
+                    className={`p-2 rounded-lg shrink-0 ${
+                      novoModeloTipo === 'distancia'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <Ruler className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-black text-slate-900 dark:text-white">
+                      DISTÂNCIA
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      Caixinha para digitar distância (ex: salto em cm ou metros)
+                    </div>
+                  </div>
+                </button>
+
+                {novoModeloTipo === 'distancia' && (
+                  <div className="pl-3 pt-1 flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                      Unidade:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setNovoModeloUnidadeDist('cm')}
+                      style={
+                        novoModeloUnidadeDist === 'cm'
+                          ? { backgroundColor: '#059669', color: '#ffffff' }
+                          : undefined
+                      }
+                      className={`px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer ${
+                        novoModeloUnidadeDist === 'cm'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700'
+                      }`}
+                    >
+                      Centímetros (cm)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNovoModeloUnidadeDist('m')}
+                      style={
+                        novoModeloUnidadeDist === 'm'
+                          ? { backgroundColor: '#059669', color: '#ffffff' }
+                          : undefined
+                      }
+                      className={`px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer ${
+                        novoModeloUnidadeDist === 'm'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700'
+                      }`}
+                    >
+                      Metros (m)
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setNovoModeloTipo('numero')}
+                  className={`w-full p-3.5 rounded-xl border-2 text-left transition flex items-start gap-3 cursor-pointer ${
+                    novoModeloTipo === 'numero'
+                      ? 'border-indigo-600 bg-indigo-50/80 dark:bg-indigo-950/40'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300'
+                  }`}
+                >
+                  <div
+                    className={`p-2 rounded-lg shrink-0 ${
+                      novoModeloTipo === 'numero'
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <Hash className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-black text-slate-900 dark:text-white">
+                      NÚMERO / REPETIÇÃO
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      Caixinha para digitar quantidade ou número de repetições
+                    </div>
+                  </div>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setIsNovoModeloOpen(false)}
+                  className="py-2.5 px-4 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
+                  className="py-2.5 px-4 rounded-xl text-xs font-black hover:opacity-95 active:scale-98 transition shadow-xs cursor-pointer"
+                >
+                  Salvar Novo Teste
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmação in-app para excluir modelo de teste personalizado */}
+      {modeloParaExcluir && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs">
+          <div className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4">
+            <div>
+              <h4 className="text-base font-black text-slate-900 dark:text-white">
+                Excluir teste "{modeloParaExcluir.nome}"?
+              </h4>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Ele sairá da lista de testes disponíveis, mas resultados já lançados nos atletas continuam preservados.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setModeloParaExcluir(null)}
+                className="py-2.5 px-4 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onExcluirModeloTeste(modeloParaExcluir.id);
+                  setModeloParaExcluir(null);
+                }}
+                style={{ backgroundColor: '#dc2626', color: '#ffffff' }}
+                className="py-2.5 px-4 rounded-xl text-xs font-black hover:opacity-95 cursor-pointer"
+              >
+                Excluir Teste
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -21,7 +21,7 @@ import {
 import { getAuth, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import { getStorage, ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { Atleta, AvaliacaoJogo, ItemCompeticaoTaxa, RegistroFinanceiroAtleta, JogoAgenda, TesteFisicoAtleta, CandidatoPeneira, PosicaoPeneira } from '../types';
+import { Atleta, AvaliacaoJogo, ItemCompeticaoTaxa, RegistroFinanceiroAtleta, JogoAgenda, TesteFisicoAtleta, ModeloTesteFisico, ResultadoTestePersonalizado, CandidatoPeneira, PosicaoPeneira } from '../types';
 import { normalizarCompeticao, normalizarRegistroFinanceiro } from './storage';
 import { isAdmPrincipalEmail } from './financeiroAuth';
 import { formatarRg } from '../utils/documentoUtils';
@@ -79,9 +79,15 @@ try {
 }
 
 export const db = firestoreInstance;
-export const storage = getStorage(app);
+export const storage = getStorage(
+  app,
+  firebaseConfig.storageBucket ? `gs://${firebaseConfig.storageBucket}` : undefined
+);
 
-function dataUrlParaBlob(dataUrl: string): Blob {
+export const MAX_FOTO_ATLETA_BYTES = 2 * 1024 * 1024; // 2 MB
+const TIPOS_IMAGEM_ATLETA = new Set(['image/jpeg', 'image/jpg', 'image/png']);
+
+export function dataUrlParaBlob(dataUrl: string): Blob {
   const [header, base64] = dataUrl.split(',');
   const mimeMatch = header?.match(/data:([^;]+)/);
   const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
@@ -91,6 +97,58 @@ function dataUrlParaBlob(dataUrl: string): Blob {
     bytes[i] = binStr.charCodeAt(i);
   }
   return new Blob([bytes], { type: mime });
+}
+
+export function traduzirErroStorage(err: unknown, bucketName?: string): string {
+  const e = err as any;
+  const code = String(e?.code || '');
+  const msg = String(e?.message || '');
+  const serverResponse = String(
+    e?.serverResponse || e?.customData?.serverResponse || ''
+  );
+  const combinado = `${code} ${msg} ${serverResponse}`.toLowerCase();
+
+  if (
+    code === 'storage/bucket-not-found' ||
+    combinado.includes('404') ||
+    combinado.includes('not found') ||
+    combinado.includes('bucket')
+  ) {
+    return `O Firebase Storage ainda não foi ativado ou o bucket "${bucketName || firebaseConfig.storageBucket}" não foi encontrado (HTTP 404). Ative o Storage no Console do Firebase ou salve o atleta sem foto agora.`;
+  }
+
+  if (
+    code === 'storage/unauthorized' ||
+    code === 'storage/unauthenticated' ||
+    combinado.includes('403') ||
+    combinado.includes('permission') ||
+    combinado.includes('unauthorized')
+  ) {
+    return 'Permissão negada pelas regras do Firebase Storage (HTTP 403). Libere o upload na pasta fotos-atletas em storage.rules no Console do Firebase.';
+  }
+
+  if (code === 'storage/quota-exceeded') {
+    return 'Limite de espaço do Firebase Storage atingido no projeto.';
+  }
+
+  if (
+    code === 'storage/retry-limit-exceeded' ||
+    combinado.includes('cors') ||
+    combinado.includes('network') ||
+    combinado.includes('failed to fetch')
+  ) {
+    return 'Falha de conexão ou bloqueio de CORS ao enviar a foto para o Storage. Tente novamente ou salve sem foto.';
+  }
+
+  if (code === 'storage/canceled') {
+    return 'Envio da foto cancelado antes de concluir.';
+  }
+
+  if (msg && !msg.includes('please check the error payload for server response')) {
+    return msg;
+  }
+
+  return `Falha ao enviar a foto para o Storage (${code || 'erro de servidor'}). Verifique se o Storage está ativo e com CORS liberado ou salve sem foto agora.`;
 }
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
@@ -198,10 +256,22 @@ export interface AvaliacaoFirestoreDoc {
 }
 
 export const firebaseService = {
-  // Upload de foto do atleta (800x800 JPEG 70%) para o Firebase Storage na pasta /fotos-atletas/
+  // Upload de foto do atleta (comprimida JPG/PNG <= 2MB) para o Firebase Storage na pasta /fotos-atletas/
   async uploadFotoAtleta(arquivoOuDataUrl: Blob | string, nomeAtleta?: string): Promise<string> {
     const blob =
       typeof arquivoOuDataUrl === 'string' ? dataUrlParaBlob(arquivoOuDataUrl) : arquivoOuDataUrl;
+
+    const mime = (blob.type || 'image/jpeg').toLowerCase();
+    if (!TIPOS_IMAGEM_ATLETA.has(mime)) {
+      throw new Error('Formato não aceito. Envie apenas imagens JPG ou PNG.');
+    }
+
+    if (blob.size > MAX_FOTO_ATLETA_BYTES) {
+      const tamanhoMb = (blob.size / (1024 * 1024)).toFixed(2).replace('.', ',');
+      throw new Error(
+        `A foto tem ${tamanhoMb} MB e passa do limite máximo de 2 MB. Escolha outra imagem.`
+      );
+    }
 
     const slug =
       (nomeAtleta || 'atleta')
@@ -212,16 +282,57 @@ export const firebaseService = {
         .replace(/(^-|-$)/g, '')
         .slice(0, 32) || 'atleta';
 
+    const ext = mime === 'image/png' ? 'png' : 'jpg';
     const idUnico = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const caminho = `fotos-atletas/${idUnico}-${slug}.jpg`;
-    const storageRef = ref(storage, caminho);
+    const caminho = `fotos-atletas/${idUnico}-${slug}.${ext}`;
 
-    await uploadBytes(storageRef, blob, {
-      contentType: 'image/jpeg',
-      cacheControl: 'public,max-age=31536000',
-    });
+    const enviarNoBucket = async (storageInstancia: ReturnType<typeof getStorage>) => {
+      const storageRef = ref(storageInstancia, caminho);
+      await uploadBytes(storageRef, blob, {
+        contentType: mime === 'image/jpg' ? 'image/jpeg' : mime,
+        cacheControl: 'public,max-age=31536000',
+      });
+      return await getDownloadURL(storageRef);
+    };
 
-    return await getDownloadURL(storageRef);
+    try {
+      return await enviarNoBucket(storage);
+    } catch (erroPrimario: any) {
+      const bucketPrincipal = firebaseConfig.storageBucket || '';
+      const bucketAlternativo = firebaseConfig.projectId
+        ? `${firebaseConfig.projectId}.appspot.com`
+        : '';
+      const codigo = String(erroPrimario?.code || '');
+      const ehErroDesconhecidoOuBucket =
+        codigo === 'storage/unknown' ||
+        codigo === 'storage/bucket-not-found' ||
+        String(erroPrimario?.serverResponse || '').includes('404');
+
+      if (
+        ehErroDesconhecidoOuBucket &&
+        bucketAlternativo &&
+        bucketAlternativo !== bucketPrincipal
+      ) {
+        try {
+          const storageAlternativo = getStorage(app, `gs://${bucketAlternativo}`);
+          return await enviarNoBucket(storageAlternativo);
+        } catch (erroAlternativo) {
+          console.error('Erro no upload Firebase Storage (buckets principal e alternativo):', {
+            bucketPrincipal,
+            erroPrimario,
+            bucketAlternativo,
+            erroAlternativo,
+          });
+        }
+      } else {
+        console.error('Erro no upload Firebase Storage:', {
+          bucketPrincipal,
+          erroPrimario,
+        });
+      }
+
+      throw new Error(traduzirErroStorage(erroPrimario, bucketPrincipal));
+    }
   },
 
   // Cadastrar novo atleta no Firestore com addDoc na coleção 'athletes'
@@ -633,7 +744,13 @@ export const firebaseService = {
     const path = `financeiro_atletas/${registro.atletaId}`;
     const payload = cleanFirestoreData({
       atletaId: registro.atletaId,
-      valorMensalidadePadrao: registro.valorMensalidadePadrao || 150,
+      ...(registro.valorMensalidadePadrao !== undefined
+        ? { valorMensalidadePadrao: registro.valorMensalidadePadrao }
+        : {}),
+      ...(registro.valorMensalidadeEspecifico !== undefined
+        ? { valorMensalidadeEspecifico: registro.valorMensalidadeEspecifico }
+        : {}),
+      mensalidadeIsenta: Boolean(registro.mensalidadeIsenta),
       mensalidadesPagas: registro.mensalidadesPagas || [],
       competicoesPagas: registro.competicoesPagas || {},
       inscricoes: registro.inscricoes || [],
@@ -642,7 +759,7 @@ export const firebaseService = {
     });
 
     try {
-      await setDoc(doc(db, 'financeiro_atletas', registro.atletaId), payload, { merge: true });
+      await setDoc(doc(db, 'financeiro_atletas', registro.atletaId), payload);
     } catch (error) {
       console.error('Erro ao salvar financeiro do atleta no Firestore:', error);
       handleFirestoreError(error, OperationType.WRITE, path);
@@ -706,7 +823,19 @@ export const firebaseService = {
           const d = docSnap.data();
           const bruto: RegistroFinanceiroAtleta = {
             atletaId: docSnap.id,
-            valorMensalidadePadrao: Number(d.valorMensalidadePadrao) || 150,
+            valorMensalidadePadrao:
+              d.valorMensalidadePadrao !== undefined &&
+              d.valorMensalidadePadrao !== null &&
+              !isNaN(Number(d.valorMensalidadePadrao))
+                ? Number(d.valorMensalidadePadrao)
+                : undefined,
+            valorMensalidadeEspecifico:
+              d.valorMensalidadeEspecifico !== undefined &&
+              d.valorMensalidadeEspecifico !== null &&
+              !isNaN(Number(d.valorMensalidadeEspecifico))
+                ? Number(d.valorMensalidadeEspecifico)
+                : undefined,
+            mensalidadeIsenta: Boolean(d.mensalidadeIsenta),
             mensalidadesPagas: Array.isArray(d.mensalidadesPagas) ? d.mensalidadesPagas : [],
             competicoesPagas:
               d.competicoesPagas && typeof d.competicoesPagas === 'object' ? d.competicoesPagas : {},
@@ -834,6 +963,10 @@ export const firebaseService = {
       ...(teste.flexibilidadeBanco !== undefined ? { flexibilidadeBanco: Number(teste.flexibilidadeBanco) } : {}),
       ...(teste.estatura !== undefined ? { estatura: Number(teste.estatura) } : {}),
       ...(teste.massaCorporal !== undefined ? { massaCorporal: Number(teste.massaCorporal) } : {}),
+      ...(teste.resultadosPersonalizados &&
+      Object.keys(teste.resultadosPersonalizados).length > 0
+        ? { resultadosPersonalizados: teste.resultadosPersonalizados }
+        : {}),
       observacoes: teste.observacoes || '',
       avaliador: teste.avaliador || 'Preparação Física',
       atualizadoEm: new Date().toISOString(),
@@ -878,6 +1011,10 @@ export const firebaseService = {
             flexibilidadeBanco: d.flexibilidadeBanco !== undefined ? Number(d.flexibilidadeBanco) : undefined,
             estatura: d.estatura !== undefined ? Number(d.estatura) : undefined,
             massaCorporal: d.massaCorporal !== undefined ? Number(d.massaCorporal) : undefined,
+            resultadosPersonalizados:
+              d.resultadosPersonalizados && typeof d.resultadosPersonalizados === 'object'
+                ? (d.resultadosPersonalizados as Record<string, ResultadoTestePersonalizado>)
+                : undefined,
             observacoes: d.observacoes || '',
             avaliador: d.avaliador || 'Preparação Física',
           });
@@ -888,6 +1025,65 @@ export const firebaseService = {
       },
       (error) => {
         console.warn('Snapshot testes_fisicos offline ou pausado:', error.message);
+      }
+    );
+    return unsub;
+  },
+
+  // ==========================================
+  // MODELOS DE TESTES FÍSICOS PERSONALIZADOS (configuracoes/testes_fisicos_modelos)
+  // ==========================================
+  async salvarModelosTestesFisicos(modelos: ModeloTesteFisico[]): Promise<void> {
+    const path = 'configuracoes/testes_fisicos_modelos';
+    const payload = cleanFirestoreData({
+      lista: (modelos || []).map((m) => ({
+        id: m.id,
+        nome: (m.nome || '').trim(),
+        tipoMedida: m.tipoMedida,
+        unidade: m.unidade || '',
+        criadoEm: m.criadoEm || new Date().toISOString(),
+      })),
+      atualizadoEm: new Date().toISOString(),
+    });
+
+    try {
+      await setDoc(doc(db, 'configuracoes', 'testes_fisicos_modelos'), payload);
+    } catch (error) {
+      console.error('Erro ao salvar modelos de testes físicos no Firestore:', error);
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  },
+
+  async buscarModelosTestesFisicosServidor(): Promise<ModeloTesteFisico[] | null | undefined> {
+    try {
+      const snap = await getDocFromServer(doc(db, 'configuracoes', 'testes_fisicos_modelos'));
+      if (!snap.exists()) return null;
+      const d = snap.data();
+      if (!Array.isArray(d?.lista)) return null;
+      return d.lista.filter(
+        (m: any): m is ModeloTesteFisico =>
+          Boolean(m && typeof m.id === 'string' && typeof m.nome === 'string' && typeof m.tipoMedida === 'string')
+      );
+    } catch {
+      return undefined;
+    }
+  },
+
+  observarModelosTestesFisicos(onModelos: (modelos: ModeloTesteFisico[]) => void): () => void {
+    const unsub = onSnapshot(
+      doc(db, 'configuracoes', 'testes_fisicos_modelos'),
+      (docSnap) => {
+        if (!docSnap.exists()) return;
+        const d = docSnap.data();
+        if (!Array.isArray(d?.lista)) return;
+        const lista = d.lista.filter(
+          (m: any): m is ModeloTesteFisico =>
+            Boolean(m && typeof m.id === 'string' && typeof m.nome === 'string' && typeof m.tipoMedida === 'string')
+        );
+        onModelos(lista);
+      },
+      (error) => {
+        console.warn('Snapshot testes_fisicos_modelos offline ou pausado:', error.message);
       }
     );
     return unsub;

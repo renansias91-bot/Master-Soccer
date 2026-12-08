@@ -57,7 +57,9 @@ import {
   PE_DOMINANTE_OPTIONS,
   formatarCpf,
   formatarTelefone,
+  validarArquivoFotoAtleta,
 } from './FormularioAtletaCadastro';
+import { firebaseService } from '../services/firebase';
 import { formatarRg, obterRgFormatadoAtleta } from '../utils/documentoUtils';
 
 interface GestaoAtletasViewProps {
@@ -692,33 +694,47 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
     setSelecaoOrigemFotoAtletaId(null);
 
     if (!file || !targetAtletaId) return;
-    if (!file.type.startsWith('image/')) {
-      setErroFotoEdicao('Selecione um arquivo de imagem válido (JPG ou PNG).');
+    const erroArquivo = validarArquivoFotoAtleta(file);
+    if (erroArquivo) {
+      setErroFotoEdicao(erroArquivo);
       return;
     }
     setErroFotoEdicao(null);
     setArquivoFotoEdicao({ atletaId: targetAtletaId, file });
   };
 
-  const handleConfirmarFotoEdicao = async (fotoDataUrl: string) => {
+  const handleConfirmarFotoEdicao = async (fotoDataUrl: string, fotoBlob?: Blob) => {
     if (!arquivoFotoEdicao) return;
     const { atletaId } = arquivoFotoEdicao;
     setArquivoFotoEdicao(null);
     setErroFotoEdicao(null);
 
-    const baseAtleta = atletas.find((a) => a.id === atletaId) || dadosEdicao[atletaId];
+    const baseAtleta = dadosEdicao[atletaId] || atletas.find((a) => a.id === atletaId);
     if (!baseAtleta) return;
 
-    setDadosEdicao((prev) => ({
-      ...prev,
-      [atletaId]: { ...(prev[atletaId] || baseAtleta), fotoUrl: fotoDataUrl },
-    }));
+    const fotoAnterior = baseAtleta.fotoUrl || '';
 
     setSalvandoFotoAtletaId(atletaId);
     try {
-      await onSalvarAtleta({ ...baseAtleta, fotoUrl: fotoDataUrl });
+      const fotoUrlStorage = await firebaseService.uploadFotoAtleta(
+        fotoBlob || fotoDataUrl,
+        baseAtleta.nome
+      );
+
+      setDadosEdicao((prev) => ({
+        ...prev,
+        [atletaId]: { ...(prev[atletaId] || baseAtleta), fotoUrl: fotoUrlStorage },
+      }));
+
+      await onSalvarAtleta({ ...baseAtleta, fotoUrl: fotoUrlStorage });
     } catch (err: any) {
-      setErroFotoEdicao('Erro ao salvar a foto: ' + (err?.message || err));
+      setDadosEdicao((prev) => ({
+        ...prev,
+        [atletaId]: { ...(prev[atletaId] || baseAtleta), fotoUrl: fotoAnterior },
+      }));
+      setErroFotoEdicao(
+        'Não foi possível enviar a foto para o Storage: ' + (err?.message || err)
+      );
     } finally {
       setSalvandoFotoAtletaId(null);
     }
@@ -2736,7 +2752,7 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
       <input
         ref={cameraEdicaoInputRef}
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png"
         capture="environment"
         onChange={handleSelecionarArquivoFotoEdicao}
         className="hidden"
@@ -2744,7 +2760,7 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
       <input
         ref={galeriaEdicaoInputRef}
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png"
         onChange={handleSelecionarArquivoFotoEdicao}
         className="hidden"
       />

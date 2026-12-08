@@ -30,6 +30,7 @@ import {
   RegistroFinanceiroAtleta,
   JogoAgenda,
   TesteFisicoAtleta,
+  ModeloTesteFisico,
   PosicaoAtleta,
   CandidatoPeneira,
   PosicaoPeneira,
@@ -262,6 +263,9 @@ export default function App() {
   const [testesFisicos, setTestesFisicos] = useState<TesteFisicoAtleta[]>(() =>
     storageService.getTestesFisicos()
   );
+  const [modelosTestesFisicos, setModelosTestesFisicos] = useState<ModeloTesteFisico[]>(() =>
+    storageService.getModelosTestesFisicos()
+  );
   const [peneiras, setPeneiras] = useState<CandidatoPeneira[]>(() =>
     storageService.getPeneiras()
   );
@@ -426,6 +430,11 @@ export default function App() {
       }
     });
 
+    const unsubModelosTestes = firebaseService.observarModelosTestesFisicos((novosModelos) => {
+      setModelosTestesFisicos(novosModelos);
+      storageService.salvarModelosTestesFisicos(novosModelos);
+    });
+
     // 5. Avaliação / Peneira - Teste
     const unsubPeneiras = firebaseService.observarPeneiras((novasPeneiras) => {
       setPeneiras(novasPeneiras);
@@ -459,6 +468,17 @@ export default function App() {
           storageService.salvarCategorias(categoriasServidor);
         }
 
+        const modelosServidor = await firebaseService.buscarModelosTestesFisicosServidor().catch(() => undefined);
+        if (modelosServidor === null) {
+          const modelosLocais = storageService.getModelosTestesFisicos();
+          if (modelosLocais.length > 0) {
+            await firebaseService.salvarModelosTestesFisicos(modelosLocais).catch(() => {});
+          }
+        } else if (Array.isArray(modelosServidor)) {
+          setModelosTestesFisicos(modelosServidor);
+          storageService.salvarModelosTestesFisicos(modelosServidor);
+        }
+
         const dadosRemotos = await firebaseService.buscarDados();
         if (dadosRemotos.atletas.length === 0) {
           const atlsLocais = storageService.getAtletas();
@@ -485,6 +505,7 @@ export default function App() {
       unsubFinanceiro();
       unsubJogos();
       unsubTestes();
+      unsubModelosTestes();
       unsubPeneiras();
       unsubSenhaFinanceiro();
     };
@@ -1368,6 +1389,30 @@ export default function App() {
       id,
       nome: 'Teste Físico',
     });
+  };
+
+  const handleSalvarModeloTesteFisico = async (modelo: ModeloTesteFisico) => {
+    const atualizados = storageService.salvarModeloTesteFisico(modelo);
+    setModelosTestesFisicos(atualizados);
+    try {
+      await firebaseService.salvarModelosTestesFisicos(atualizados);
+      exibirToast(`Teste "${modelo.nome}" salvo e disponível para todos os atletas!`);
+    } catch (e) {
+      console.warn('Modelo de teste salvo offline:', e);
+      exibirToast(`Teste "${modelo.nome}" salvo no aparelho.`);
+    }
+  };
+
+  const handleExcluirModeloTesteFisico = async (id: string) => {
+    const atualizados = storageService.excluirModeloTesteFisico(id);
+    setModelosTestesFisicos(atualizados);
+    try {
+      await firebaseService.salvarModelosTestesFisicos(atualizados);
+      exibirToast('Teste personalizado removido.');
+    } catch (e) {
+      console.warn('Remoção de modelo salva offline:', e);
+      exibirToast('Teste removido do aparelho.');
+    }
   };
 
   // Confirmação de Exclusão (SIM / NÃO)
@@ -2310,9 +2355,12 @@ export default function App() {
           <TesteFisicoView
             atletas={atletas}
             testesFisicos={testesFisicos}
+            modelosTestes={modelosTestesFisicos}
             categorias={categorias}
             onSalvarTeste={handleSalvarTesteFisico}
             onExcluirTeste={handleExcluirTesteFisico}
+            onSalvarModeloTeste={handleSalvarModeloTesteFisico}
+            onExcluirModeloTeste={handleExcluirModeloTesteFisico}
             onCadastrarAtletaRapido={handleCadastrarAtletaRapido}
           />
         </div>
@@ -2440,6 +2488,7 @@ export default function App() {
         onSave={handleSalvarAtleta}
         atletaEditando={atletaEditando}
         dadosIniciais={dadosAtletaIniciais}
+        peneiraId={peneiraEmConversao?.id || null}
         categoriasDisponiveis={categorias}
         categoriaPadrao={categoriaAtiva === 'TODAS' ? 'SUB-15' : categoriaAtiva}
       />

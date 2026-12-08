@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Camera, Check, Image as ImageIcon, Trash2 } from 'lucide-react';
 import { Atleta, PernaDominante, PosicaoAtleta } from '../types';
 import { CATEGORIAS_PADRAO } from '../services/storage';
@@ -60,6 +60,21 @@ export function validarCpf(valor: string): boolean {
   resto = (soma * 10) % 11;
   if (resto === 10 || resto === 11) resto = 0;
   return resto === parseInt(digits.charAt(10), 10);
+}
+
+export function validarArquivoFotoAtleta(file: File): string | null {
+  const mime = (file.type || '').toLowerCase();
+  const nome = (file.name || '').toLowerCase();
+  const mimeAceito = mime === 'image/jpeg' || mime === 'image/jpg' || mime === 'image/png';
+  const extAceita = nome.endsWith('.jpg') || nome.endsWith('.jpeg') || nome.endsWith('.png');
+
+  if ((mime && !mimeAceito) || (!mime && !extAceita)) {
+    return 'Formato inválido. Selecione apenas uma imagem JPG ou PNG.';
+  }
+  if (file.size === 0) {
+    return 'O arquivo de imagem selecionado está vazio.';
+  }
+  return null;
 }
 
 export async function compactarFotoAtleta(file: File): Promise<string> {
@@ -139,6 +154,7 @@ export function normalizarPesoKg(valor: string): number | undefined {
 
 interface FormularioAtletaCadastroProps {
   categorias?: string[];
+  dadosIniciais?: Partial<Atleta> | null;
   textoBotaoSalvar?: string;
   salvandoExterno?: boolean;
   onSalvar: (atleta: Atleta) => Promise<void> | void;
@@ -146,6 +162,7 @@ interface FormularioAtletaCadastroProps {
 
 export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> = ({
   categorias,
+  dadosIniciais,
   textoBotaoSalvar = 'Salvar e me cadastrar',
   salvandoExterno = false,
   onSalvar,
@@ -175,6 +192,7 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
   const [arquivoFotoAjustar, setArquivoFotoAjustar] = useState<File | null>(null);
 
   const [erro, setErro] = useState<string | null>(null);
+  const [erroFotoUpload, setErroFotoUpload] = useState<string | null>(null);
   const [erroCpf, setErroCpf] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [enviandoFoto, setEnviandoFoto] = useState(false);
@@ -182,6 +200,18 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galeriaInputRef = useRef<HTMLInputElement | null>(null);
   const cpfInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!dadosIniciais) return;
+    if (dadosIniciais.nome) setNomeCompleto(dadosIniciais.nome);
+    if (dadosIniciais.apelido) setApelido(dadosIniciais.apelido);
+    if (dadosIniciais.categoria) setCategoria(dadosIniciais.categoria);
+    if (dadosIniciais.posicao) setPosicao(dadosIniciais.posicao);
+    if (dadosIniciais.telefoneResponsavel) {
+      setTelefoneResponsavel(formatarTelefone(dadosIniciais.telefoneResponsavel));
+    }
+    if (dadosIniciais.dataNascimento) setDataNascimento(dadosIniciais.dataNascimento);
+  }, [dadosIniciais]);
 
   const limparFormulario = () => {
     setNomeCompleto('');
@@ -200,6 +230,7 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
     setFotoBlob(null);
     setArquivoFotoAjustar(null);
     setErro(null);
+    setErroFotoUpload(null);
     setErroCpf(null);
   };
 
@@ -208,19 +239,21 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
     e.target.value = '';
     if (!file) return;
 
-    if (file.type && !file.type.startsWith('image/')) {
-      setErro('Selecione um arquivo de imagem válido.');
+    const erroArquivo = validarArquivoFotoAtleta(file);
+    if (erroArquivo) {
+      setErro(erroArquivo);
       return;
     }
 
     setErro(null);
+    setErroFotoUpload(null);
     // NÃO salva direto: abre a tela de Ajustar Foto estilo WhatsApp
     setArquivoFotoAjustar(file);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executarCadastro = async (ignorarFoto: boolean) => {
     setErro(null);
+    setErroFotoUpload(null);
     setErroCpf(null);
 
     if (!nomeCompleto.trim()) {
@@ -253,7 +286,7 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
     setSalvando(true);
     try {
       let fotoLinkStorage: string | undefined;
-      if (fotoBlob || fotoPreviewUrl) {
+      if (!ignorarFoto && (fotoBlob || fotoPreviewUrl)) {
         setEnviandoFoto(true);
         try {
           fotoLinkStorage = await firebaseService.uploadFotoAtleta(
@@ -261,11 +294,11 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
             nomeTrim
           );
         } catch (errFoto: any) {
-          throw new Error(
-            errFoto?.message
-              ? `Não foi possível enviar a foto para o Storage: ${errFoto.message}`
-              : 'Não foi possível enviar a foto para o Storage. Tente novamente.'
-          );
+          const motivo =
+            errFoto?.message ||
+            'Não foi possível enviar a foto para o Storage. Tente novamente.';
+          setErroFotoUpload(motivo);
+          return;
         } finally {
           setEnviandoFoto(false);
         }
@@ -290,6 +323,9 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
         fotoUrl: fotoLinkStorage || undefined,
         status: 'Ativo',
         dataCadastro: new Date().toISOString().split('T')[0],
+        ...(dadosIniciais?.docAtestadoOk !== undefined
+          ? { docAtestadoOk: Boolean(dadosIniciais.docAtestadoOk) }
+          : {}),
       };
 
       await onSalvar(novoAtleta);
@@ -300,6 +336,11 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
       setEnviandoFoto(false);
       setSalvando(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executarCadastro(false);
   };
 
   const ocupado = salvando || salvandoExterno;
@@ -313,6 +354,45 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
         >
           <AlertCircle className="w-4 h-4 shrink-0 text-red-600 dark:text-red-400" />
           <span>{erro}</span>
+        </div>
+      )}
+
+      {erroFotoUpload && (
+        <div
+          role="alert"
+          className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-100 space-y-3"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-5 h-5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+            <div className="space-y-1 min-w-0">
+              <p className="text-xs sm:text-sm font-black">
+                Erro ao enviar a foto (os dados preenchidos foram mantidos)
+              </p>
+              <p className="text-xs font-semibold text-amber-900 dark:text-amber-200 leading-relaxed">
+                {erroFotoUpload}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <button
+              type="button"
+              disabled={ocupado}
+              onClick={() => void executarCadastro(true)}
+              style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
+              className="flex-1 min-h-[42px] px-4 py-2 rounded-xl text-xs font-black hover:opacity-95 transition cursor-pointer disabled:opacity-60"
+            >
+              Salvar atleta sem foto e adicionar depois
+            </button>
+            <button
+              type="button"
+              disabled={ocupado}
+              onClick={() => void executarCadastro(false)}
+              className="min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-slate-800 transition cursor-pointer disabled:opacity-60"
+            >
+              Tentar enviar foto novamente
+            </button>
+          </div>
         </div>
       )}
 
@@ -594,15 +674,18 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
 
         {/* 13. Foto do Atleta (opcional) - por último, logo acima do botão de cadastrar */}
         <div className="sm:col-span-2">
-          <span className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-2">
+          <span className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
             Foto do Atleta (opcional)
           </span>
+          <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-2">
+            Formatos aceitos: JPG ou PNG (comprimida automaticamente até 2 MB).
+          </p>
 
           {/* Inputs ocultos para Câmera e Galeria */}
           <input
             ref={cameraInputRef}
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png"
             capture="environment"
             onChange={handleSelecionarFoto}
             className="hidden"
@@ -610,7 +693,7 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
           <input
             ref={galeriaInputRef}
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png"
             onChange={handleSelecionarFoto}
             className="hidden"
           />
@@ -687,6 +770,7 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
         onConfirmar={(fotoEnquadrada, blob) => {
           setFotoPreviewUrl(fotoEnquadrada);
           setFotoBlob(blob || null);
+          setErroFotoUpload(null);
           setArquivoFotoAjustar(null);
         }}
       />

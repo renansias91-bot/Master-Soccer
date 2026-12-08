@@ -88,7 +88,8 @@
         "velocidade30m": { "type": "number" },
         "saltoVertical": { "type": "number" },
         "resistenciaYoYo": { "type": "number" },
-        "flexibilidadeBanco": { "type": "number" }
+        "flexibilidadeBanco": { "type": "number" },
+        "resultadosPersonalizados": { "type": "object" }
       },
       "required": ["atletaId", "data", "categoria"]
     },
@@ -114,6 +115,8 @@
       "properties": {
         "atletaId": { "type": "string" },
         "valorMensalidadePadrao": { "type": "number" },
+        "valorMensalidadeEspecifico": { "type": "number" },
+        "mensalidadeIsenta": { "type": "boolean" },
         "mensalidadesPagas": { "type": "array" },
         "inscricoes": { "type": "array" },
         "taxasJogo": { "type": "array" }
@@ -158,6 +161,16 @@
         "atualizadoEm": { "type": "string" }
       },
       "required": ["hashSenha"]
+    },
+    "ConfiguracaoModelosTestesFisicos": {
+      "title": "ConfiguracaoModelosTestesFisicos",
+      "description": "Lista de modelos de testes físicos personalizados criados pelo treinador",
+      "type": "object",
+      "properties": {
+        "lista": { "type": "array" },
+        "atualizadoEm": { "type": "string" }
+      },
+      "required": ["lista"]
     }
   },
   "firestore": {

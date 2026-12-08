@@ -13,6 +13,7 @@ import {
   MESES_DO_ANO,
   JogoAgenda,
   TesteFisicoAtleta,
+  ModeloTesteFisico,
   Trofeu,
   CandidatoPeneira,
 } from '../types';
@@ -25,6 +26,7 @@ const STORAGE_KEY_FINANCEIRO_ATLETAS = 'mastersoccer_financeiro_atletas_v2';
 const STORAGE_KEY_VALOR_MENSALIDADE = 'mastersoccer_valor_mensalidade_v2';
 const STORAGE_KEY_JOGOS_AGENDA = 'mastersoccer_jogos_agenda_v2';
 const STORAGE_KEY_TESTES_FISICOS = 'mastersoccer_testes_fisicos_v2';
+const STORAGE_KEY_MODELOS_TESTES_FISICOS = 'mastersoccer_modelos_testes_fisicos_v1';
 const STORAGE_KEY_TROFEUS = 'mastersoccer_trofeus_v2';
 const STORAGE_KEY_PENEIRAS = 'mastersoccer_peneiras_v1';
 
@@ -91,6 +93,76 @@ export const encontrarCompeticaoFinanceiro = (
   return todas || mesmasComps[0];
 };
 
+export const resolverValorMensalidadeAtleta = (
+  registro: RegistroFinanceiroAtleta,
+  valorMensalidadeGeral: number
+): number => {
+  if (registro.mensalidadeIsenta) return 0;
+  if (
+    registro.valorMensalidadeEspecifico !== undefined &&
+    registro.valorMensalidadeEspecifico !== null &&
+    !isNaN(Number(registro.valorMensalidadeEspecifico))
+  ) {
+    return Math.max(0, Number(registro.valorMensalidadeEspecifico));
+  }
+  if (
+    registro.valorMensalidadePadrao !== undefined &&
+    registro.valorMensalidadePadrao !== null &&
+    !isNaN(Number(registro.valorMensalidadePadrao))
+  ) {
+    return Math.max(0, Number(registro.valorMensalidadePadrao));
+  }
+  return Math.max(0, Number(valorMensalidadeGeral) || 150);
+};
+
+export const resolverValorInscricaoAtleta = (
+  insc: DebitoInscricaoAtleta,
+  competicoes: ItemCompeticaoTaxa[],
+  categoriaAtleta?: string
+): number => {
+  if (insc.isento) return 0;
+  if (
+    insc.valorEspecifico !== undefined &&
+    insc.valorEspecifico !== null &&
+    !isNaN(Number(insc.valorEspecifico))
+  ) {
+    return Math.max(0, Number(insc.valorEspecifico));
+  }
+  const compPorId = insc.competicaoId
+    ? competicoes.find((c) => c.id === insc.competicaoId)
+    : undefined;
+  const comp =
+    compPorId || encontrarCompeticaoFinanceiro(competicoes, insc.competicaoNome, categoriaAtleta);
+  if (comp) {
+    return Math.max(0, Number(comp.valorInscricao ?? comp.valor ?? 0) || 0);
+  }
+  return Math.max(0, Number(insc.valor) || 0);
+};
+
+export const resolverValorTaxaJogoAtleta = (
+  taxa: DebitoTaxaJogoAtleta,
+  competicoes: ItemCompeticaoTaxa[],
+  categoriaAtleta?: string
+): number => {
+  if (taxa.isento) return 0;
+  if (
+    taxa.valorEspecifico !== undefined &&
+    taxa.valorEspecifico !== null &&
+    !isNaN(Number(taxa.valorEspecifico))
+  ) {
+    return Math.max(0, Number(taxa.valorEspecifico));
+  }
+  const compPorId = taxa.competicaoId
+    ? competicoes.find((c) => c.id === taxa.competicaoId)
+    : undefined;
+  const comp =
+    compPorId || encontrarCompeticaoFinanceiro(competicoes, taxa.competicaoNome, categoriaAtleta);
+  if (comp) {
+    return Math.max(0, Number(comp.valorJogo ?? 0) || 0);
+  }
+  return Math.max(0, Number(taxa.valor) || 0);
+};
+
 export const normalizarRegistroFinanceiro = (
   reg: RegistroFinanceiroAtleta,
   competicoes: ItemCompeticaoTaxa[] = []
@@ -99,6 +171,12 @@ export const normalizarRegistroFinanceiro = (
     ? reg.inscricoes.map((i) => ({
         ...i,
         valor: Number(i.valor) || 0,
+        ...(i.valorEspecifico !== undefined &&
+        i.valorEspecifico !== null &&
+        !isNaN(Number(i.valorEspecifico))
+          ? { valorEspecifico: Math.max(0, Number(i.valorEspecifico)) }
+          : { valorEspecifico: undefined }),
+        isento: Boolean(i.isento),
         pago: Boolean(i.pago),
       }))
     : [];
@@ -132,12 +210,25 @@ export const normalizarRegistroFinanceiro = (
     ? reg.taxasJogo.map((t) => ({
         ...t,
         valor: Number(t.valor) || 0,
+        ...(t.valorEspecifico !== undefined &&
+        t.valorEspecifico !== null &&
+        !isNaN(Number(t.valorEspecifico))
+          ? { valorEspecifico: Math.max(0, Number(t.valorEspecifico)) }
+          : { valorEspecifico: undefined }),
+        isento: Boolean(t.isento),
         pago: Boolean(t.pago),
       }))
     : [];
 
   return {
     ...reg,
+    valorMensalidadeEspecifico:
+      reg.valorMensalidadeEspecifico !== undefined &&
+      reg.valorMensalidadeEspecifico !== null &&
+      !isNaN(Number(reg.valorMensalidadeEspecifico))
+        ? Math.max(0, Number(reg.valorMensalidadeEspecifico))
+        : undefined,
+    mensalidadeIsenta: Boolean(reg.mensalidadeIsenta),
     mensalidadesPagas: Array.isArray(reg.mensalidadesPagas) ? reg.mensalidadesPagas : [],
     competicoesPagas:
       reg.competicoesPagas && typeof reg.competicoesPagas === 'object' ? reg.competicoesPagas : {},
@@ -626,7 +717,6 @@ export const storageService = {
     }
     const novo: RegistroFinanceiroAtleta = {
       atletaId,
-      valorMensalidadePadrao: this.getValorMensalidadePadrao(),
       mensalidadesPagas: [],
       competicoesPagas: {},
       inscricoes: [],
@@ -676,24 +766,29 @@ export const storageService = {
   ): ResumoFinanceiroAtleta {
     const registroBruto = registroParam || this.getRegistroFinanceiroAtleta(atleta.id);
     const registro = normalizarRegistroFinanceiro(registroBruto, competicoes);
-    const valorMensalidade =
-      registro.valorMensalidadePadrao !== undefined && registro.valorMensalidadePadrao > 0
-        ? registro.valorMensalidadePadrao
-        : this.getValorMensalidadePadrao();
+    const mensalidadeIsenta = Boolean(registro.mensalidadeIsenta);
+    const valorMensalidade = resolverValorMensalidadeAtleta(
+      registro,
+      this.getValorMensalidadePadrao()
+    );
 
-    const mensalidadesPagasCount = (registro.mensalidadesPagas || []).length;
+    const mensalidadesPagasCount = mensalidadeIsenta
+      ? 0
+      : (registro.mensalidadesPagas || []).length;
     const mensalidadesTotalCount = 12;
 
     const inscricoes = registro.inscricoes || [];
     const taxasJogo = registro.taxasJogo || [];
 
-    const competicoesTotalCount = inscricoes.length + taxasJogo.length;
+    let competicoesTotalCount = 0;
     let competicoesPagasCount = 0;
     let totalPagoCompeticoes = 0;
     let totalDevendoCompeticoes = 0;
 
     for (const insc of inscricoes) {
-      const valorItem = Number(insc.valor) || 0;
+      if (insc.isento) continue;
+      const valorItem = resolverValorInscricaoAtleta(insc, competicoes, atleta.categoria);
+      competicoesTotalCount++;
       if (insc.pago) {
         competicoesPagasCount++;
         totalPagoCompeticoes += valorItem;
@@ -703,7 +798,9 @@ export const storageService = {
     }
 
     for (const taxa of taxasJogo) {
-      const valorItem = Number(taxa.valor) || 0;
+      if (taxa.isento) continue;
+      const valorItem = resolverValorTaxaJogoAtleta(taxa, competicoes, atleta.categoria);
+      competicoesTotalCount++;
       if (taxa.pago) {
         competicoesPagasCount++;
         totalPagoCompeticoes += valorItem;
@@ -712,8 +809,10 @@ export const storageService = {
       }
     }
 
-    const totalPagoMensalidades = mensalidadesPagasCount * valorMensalidade;
-    const totalDevendoMensalidades = (mensalidadesTotalCount - mensalidadesPagasCount) * valorMensalidade;
+    const totalPagoMensalidades = mensalidadeIsenta ? 0 : mensalidadesPagasCount * valorMensalidade;
+    const totalDevendoMensalidades = mensalidadeIsenta
+      ? 0
+      : (mensalidadesTotalCount - mensalidadesPagasCount) * valorMensalidade;
 
     const totalPago = totalPagoMensalidades + totalPagoCompeticoes;
     const totalDevendo = totalDevendoMensalidades + totalDevendoCompeticoes;
@@ -804,6 +903,40 @@ export const storageService = {
   excluirTesteFisico(id: string): void {
     const testes = this.getTestesFisicos().filter((t) => t.id !== id);
     this.salvarTestesFisicos(testes);
+  },
+
+  getModelosTestesFisicos(): ModeloTesteFisico[] {
+    try {
+      const data = localStorage.getItem(STORAGE_KEY_MODELOS_TESTES_FISICOS);
+      if (data) {
+        const parsed = JSON.parse(data);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) {
+      console.error('Erro ao ler modelos de testes físicos do localStorage', e);
+    }
+    return [];
+  },
+
+  salvarModelosTestesFisicos(modelos: ModeloTesteFisico[]): void {
+    localStorage.setItem(STORAGE_KEY_MODELOS_TESTES_FISICOS, JSON.stringify(modelos));
+  },
+
+  salvarModeloTesteFisico(modelo: ModeloTesteFisico): ModeloTesteFisico[] {
+    const atuais = this.getModelosTestesFisicos();
+    const index = atuais.findIndex((m) => m.id === modelo.id);
+    const proximos =
+      index >= 0
+        ? atuais.map((m, i) => (i === index ? modelo : m))
+        : [...atuais, modelo];
+    this.salvarModelosTestesFisicos(proximos);
+    return proximos;
+  },
+
+  excluirModeloTesteFisico(id: string): ModeloTesteFisico[] {
+    const proximos = this.getModelosTestesFisicos().filter((m) => m.id !== id);
+    this.salvarModelosTestesFisicos(proximos);
+    return proximos;
   },
 
   // ==========================================

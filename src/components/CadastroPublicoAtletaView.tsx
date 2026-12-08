@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { CheckCircle2, UserPlus } from 'lucide-react';
-import { Atleta } from '../types';
+import { Atleta, PosicaoAtleta } from '../types';
 import { firebaseService } from '../services/firebase';
 import { storageService } from '../services/storage';
 import { MasterSoccerEscudo } from './MasterSoccerEscudo';
@@ -17,12 +17,46 @@ export const CadastroPublicoAtletaView: React.FC<CadastroPublicoAtletaViewProps>
   const [ultimoNomeSalvo, setUltimoNomeSalvo] = useState('');
   const [salvando, setSalvando] = useState(false);
 
+  const infoPeneiraUrl = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return { peneiraId: null as string | null, dadosIniciais: null as Partial<Atleta> | null };
+    }
+
+    const searchRaw = window.location.search || '';
+    const hashRaw = window.location.hash || '';
+    const hashQuery = hashRaw.includes('?') ? hashRaw.slice(hashRaw.indexOf('?')) : '';
+    const params = new URLSearchParams(searchRaw || hashQuery);
+
+    const peneiraId = params.get('peneiraId')?.trim() || null;
+    const nome = params.get('nome')?.trim() || '';
+    const categoria = params.get('categoria')?.trim() || '';
+    const posicao = (params.get('posicao')?.trim() || '') as PosicaoAtleta | '';
+    const telefone = params.get('telefone')?.trim() || '';
+    const atestado = params.get('atestado') === '1';
+
+    if (!peneiraId && !nome && !categoria && !posicao && !telefone) {
+      return { peneiraId: null, dadosIniciais: null };
+    }
+
+    return {
+      peneiraId,
+      dadosIniciais: {
+        ...(nome ? { nome, nomeCompleto: nome } : {}),
+        ...(categoria ? { categoria } : {}),
+        ...(posicao ? { posicao } : {}),
+        ...(telefone ? { telefoneResponsavel: telefone } : {}),
+        ...(atestado ? { docAtestadoOk: true } : {}),
+      } as Partial<Atleta>,
+    };
+  }, []);
+
   const handleSalvarPublico = async (atleta: Atleta) => {
     setSalvando(true);
     try {
       const atletaParaSalvar: Atleta = {
         ...atleta,
         status: 'Ativo',
+        ...(infoPeneiraUrl.dadosIniciais?.docAtestadoOk ? { docAtestadoOk: true } : {}),
       };
 
       const docId = await firebaseService.cadastrarAtleta(atletaParaSalvar);
@@ -31,6 +65,11 @@ export const CadastroPublicoAtletaView: React.FC<CadastroPublicoAtletaViewProps>
         ...atletaParaSalvar,
         id: docId || `atl-${Date.now()}`,
       });
+
+      if (infoPeneiraUrl.peneiraId) {
+        storageService.excluirPeneira(infoPeneiraUrl.peneiraId);
+        await firebaseService.excluirPeneira(infoPeneiraUrl.peneiraId).catch(() => {});
+      }
 
       setUltimoNomeSalvo(atletaParaSalvar.nome);
       setCadastradoComSucesso(true);
@@ -56,7 +95,9 @@ export const CadastroPublicoAtletaView: React.FC<CadastroPublicoAtletaViewProps>
               Cadastro de Atleta
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Preencha seus dados abaixo para entrar na base do clube.
+              {infoPeneiraUrl.peneiraId
+                ? 'Aprovado na avaliação! Preencha os dados para entrar no plantel.'
+                : 'Preencha seus dados abaixo para entrar na base do clube.'}
             </p>
           </div>
         </header>
@@ -95,6 +136,7 @@ export const CadastroPublicoAtletaView: React.FC<CadastroPublicoAtletaViewProps>
           <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-md p-4 sm:p-6">
             <FormularioAtletaCadastro
               categorias={categorias}
+              dadosIniciais={infoPeneiraUrl.dadosIniciais}
               textoBotaoSalvar="Salvar e me cadastrar"
               salvandoExterno={salvando}
               onSalvar={handleSalvarPublico}
