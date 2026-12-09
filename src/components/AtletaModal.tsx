@@ -307,7 +307,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
         } catch (errFoto: any) {
           const motivo =
             errFoto?.message ||
-            'Não foi possível enviar a foto para o Storage. Tente novamente.';
+            'Não foi possível processar a foto selecionada. Tente novamente.';
           setErroFotoUpload(motivo);
           return;
         } finally {
@@ -724,7 +724,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                 Foto do Atleta (opcional)
               </span>
               <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-2">
-                Formatos aceitos: JPG ou PNG (comprimida automaticamente até 2 MB).
+                Padrão automático: foto quadrada 800x800 em JPG leve (aceita JPG ou PNG).
               </p>
 
               <input

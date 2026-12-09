@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Minus, Move, Plus, RotateCcw, X, ZoomIn } from 'lucide-react';
-import { dataUrlParaBlob, MAX_FOTO_ATLETA_BYTES } from '../services/firebase';
+import {
+  dataUrlParaBlob,
+  MAX_FOTO_ATLETA_BYTES,
+  PADRAO_FOTO_ATLETA_PX,
+  QUALIDADE_FOTO_ATLETA_JPEG,
+} from '../services/firebase';
 
 interface AjustarFotoModalProps {
   arquivo: File | null;
@@ -193,6 +198,17 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
     }
   };
 
+  const menorLadoOriginal = natSize
+    ? Math.min(natSize.width, natSize.height)
+    : PADRAO_FOTO_ATLETA_PX;
+  const tamanhoRecortePreview = natSize
+    ? Math.round(CROP_STAGE_SIZE / (baseScale * zoom))
+    : PADRAO_FOTO_ATLETA_PX;
+  const outSizePreview =
+    menorLadoOriginal >= PADRAO_FOTO_ATLETA_PX
+      ? PADRAO_FOTO_ATLETA_PX
+      : Math.max(100, Math.min(menorLadoOriginal, tamanhoRecortePreview));
+
   const handleConfirmarRecorte = async () => {
     if (!imgRef.current || !natSize || processando) return;
     setProcessando(true);
@@ -203,9 +219,13 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
       const curDispW = baseW * atual.zoom;
       const curDispH = baseH * atual.zoom;
 
-      // Compactação estilo WhatsApp: no máximo 800x800 JPEG qualidade 70%
+      // Padrão quadrado 800x800; se a foto original for menor que 800px, mantém sem estourar
+      const menorLadoOrig = Math.min(natSize.width, natSize.height);
       const tamanhoFonte = Math.round(CROP_STAGE_SIZE / (baseScale * atual.zoom));
-      const outSize = clamp(tamanhoFonte, 360, 800);
+      const outSize =
+        menorLadoOrig >= PADRAO_FOTO_ATLETA_PX
+          ? PADRAO_FOTO_ATLETA_PX
+          : Math.max(100, Math.min(menorLadoOrig, tamanhoFonte));
       const fatorCanvas = outSize / CROP_STAGE_SIZE;
 
       const dxPreview = (CROP_STAGE_SIZE - curDispW) / 2 + atual.offset.x;
@@ -222,6 +242,8 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
 
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, outSize, outSize);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(
         img,
         dxPreview * fatorCanvas,
@@ -232,23 +254,21 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
 
       let dataUrl = '';
       let blobFinal: Blob | undefined;
-      const qualidades = [0.72, 0.58, 0.45, 0.35];
+      const qualidades = [QUALIDADE_FOTO_ATLETA_JPEG, 0.58, 0.45, 0.35];
 
       for (const qualidade of qualidades) {
         dataUrl = canvas.toDataURL('image/jpeg', qualidade);
         const tentativaBlob = await new Promise<Blob | undefined>((resolve) => {
           canvas.toBlob((b) => resolve(b || undefined), 'image/jpeg', qualidade);
         });
-        const blobAtual = tentativaBlob || dataUrlParaBlob(dataUrl);
-        if (blobAtual.size <= MAX_FOTO_ATLETA_BYTES) {
-          blobFinal = blobAtual;
+        blobFinal = tentativaBlob || dataUrlParaBlob(dataUrl);
+        if (dataUrl.length <= MAX_FOTO_ATLETA_BYTES) {
           break;
         }
-        blobFinal = blobAtual;
       }
 
-      if (!blobFinal || blobFinal.size > MAX_FOTO_ATLETA_BYTES) {
-        setErroCarga('A foto ficou maior que 2 MB mesmo após compressão. Escolha outra imagem.');
+      if (!dataUrl || dataUrl.length > 900 * 1024 || !blobFinal) {
+        setErroCarga('A foto ficou muito grande mesmo em JPG 800x800. Escolha outra imagem.');
         return;
       }
 
@@ -276,7 +296,7 @@ export const AjustarFotoModal: React.FC<AjustarFotoModalProps> = ({
             </h3>
             <p className="text-xs text-slate-400 flex items-center gap-1.5 mt-0.5">
               <Move className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-              <span>Arraste para centralizar o rosto no círculo</span>
+              <span>Centralize o rosto · Padrão {outSizePreview}×{outSizePreview} JPG</span>
             </p>
           </div>
           <button

@@ -733,7 +733,7 @@ export const GestaoAtletasView: React.FC<GestaoAtletasViewProps> = ({
         [atletaId]: { ...(prev[atletaId] || baseAtleta), fotoUrl: fotoAnterior },
       }));
       setErroFotoEdicao(
-        'Não foi possível enviar a foto para o Storage: ' + (err?.message || err)
+        'Não foi possível salvar a foto: ' + (err?.message || err)
       );
     } finally {
       setSalvandoFotoAtletaId(null);

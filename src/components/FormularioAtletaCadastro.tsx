@@ -84,16 +84,16 @@ export async function compactarFotoAtleta(file: File): Promise<string> {
 
     img.onload = () => {
       try {
-        const maxDim = 800;
         const origW = img.naturalWidth || img.width || 800;
         const origH = img.naturalHeight || img.height || 800;
-        const escala = Math.min(1, maxDim / origW, maxDim / origH);
-        const largura = Math.max(1, Math.round(origW * escala));
-        const altura = Math.max(1, Math.round(origH * escala));
+        const menorLado = Math.min(origW, origH);
+        const destino = menorLado >= 800 ? 800 : Math.max(100, menorLado);
+        const sx = Math.max(0, Math.round((origW - menorLado) / 2));
+        const sy = Math.max(0, Math.round((origH - menorLado) / 2));
 
         const canvas = document.createElement('canvas');
-        canvas.width = largura;
-        canvas.height = altura;
+        canvas.width = destino;
+        canvas.height = destino;
 
         const ctx = canvas.getContext('2d');
         if (!ctx) {
@@ -102,8 +102,10 @@ export async function compactarFotoAtleta(file: File): Promise<string> {
         }
 
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, largura, altura);
-        ctx.drawImage(img, 0, 0, largura, altura);
+        ctx.fillRect(0, 0, destino, destino);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, sx, sy, menorLado, menorLado, 0, 0, destino, destino);
 
         const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
         resolve(dataUrl);
@@ -296,7 +298,7 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
         } catch (errFoto: any) {
           const motivo =
             errFoto?.message ||
-            'Não foi possível enviar a foto para o Storage. Tente novamente.';
+            'Não foi possível processar a foto selecionada. Tente novamente.';
           setErroFotoUpload(motivo);
           return;
         } finally {
@@ -678,7 +680,7 @@ export const FormularioAtletaCadastro: React.FC<FormularioAtletaCadastroProps> =
             Foto do Atleta (opcional)
           </span>
           <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-2">
-            Formatos aceitos: JPG ou PNG (comprimida automaticamente até 2 MB).
+            Padrão automático: foto quadrada 800x800 em JPG leve (aceita JPG ou PNG).
           </p>
 
           {/* Inputs ocultos para Câmera e Galeria */}

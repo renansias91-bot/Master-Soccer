@@ -19,7 +19,6 @@ import {
 } from 'firebase/firestore';
 
 import { getAuth, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
-import { getStorage, ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { Atleta, AvaliacaoJogo, ItemCompeticaoTaxa, RegistroFinanceiroAtleta, JogoAgenda, TesteFisicoAtleta, ModeloTesteFisico, ResultadoTestePersonalizado, CandidatoPeneira, PosicaoPeneira } from '../types';
 import { normalizarCompeticao, normalizarRegistroFinanceiro } from './storage';
@@ -79,13 +78,11 @@ try {
 }
 
 export const db = firestoreInstance;
-export const storage = getStorage(
-  app,
-  firebaseConfig.storageBucket ? `gs://${firebaseConfig.storageBucket}` : undefined
-);
 
-export const MAX_FOTO_ATLETA_BYTES = 2 * 1024 * 1024; // 2 MB
-const TIPOS_IMAGEM_ATLETA = new Set(['image/jpeg', 'image/jpg', 'image/png']);
+export const PADRAO_FOTO_ATLETA_PX = 800;
+export const QUALIDADE_FOTO_ATLETA_JPEG = 0.7; // 70% JPEG
+export const MAX_FOTO_ATLETA_BYTES = 750 * 1024; // Limite seguro para caber com folga no documento de 1 MB do Firestore
+const TIPOS_IMAGEM_ATLETA = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
 
 export function dataUrlParaBlob(dataUrl: string): Blob {
   const [header, base64] = dataUrl.split(',');
@@ -99,56 +96,99 @@ export function dataUrlParaBlob(dataUrl: string): Blob {
   return new Blob([bytes], { type: mime });
 }
 
-export function traduzirErroStorage(err: unknown, bucketName?: string): string {
-  const e = err as any;
-  const code = String(e?.code || '');
-  const msg = String(e?.message || '');
-  const serverResponse = String(
-    e?.serverResponse || e?.customData?.serverResponse || ''
-  );
-  const combinado = `${code} ${msg} ${serverResponse}`.toLowerCase();
+function blobParaDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Não foi possível ler a imagem selecionada.'));
+    reader.readAsDataURL(blob);
+  });
+}
 
-  if (
-    code === 'storage/bucket-not-found' ||
-    combinado.includes('404') ||
-    combinado.includes('not found') ||
-    combinado.includes('bucket')
-  ) {
-    return `O Firebase Storage ainda não foi ativado ou o bucket "${bucketName || firebaseConfig.storageBucket}" não foi encontrado (HTTP 404). Ative o Storage no Console do Firebase ou salve o atleta sem foto agora.`;
+export async function normalizarFotoAtleta800JpgBase64(
+  arquivoOuDataUrl: Blob | string
+): Promise<string> {
+  const ehString = typeof arquivoOuDataUrl === 'string';
+  const blobOrigem = ehString ? dataUrlParaBlob(arquivoOuDataUrl) : arquivoOuDataUrl;
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return ehString ? arquivoOuDataUrl : await blobParaDataUrl(blobOrigem);
   }
 
-  if (
-    code === 'storage/unauthorized' ||
-    code === 'storage/unauthenticated' ||
-    combinado.includes('403') ||
-    combinado.includes('permission') ||
-    combinado.includes('unauthorized')
-  ) {
-    return 'Permissão negada pelas regras do Firebase Storage (HTTP 403). Libere o upload na pasta fotos-atletas em storage.rules no Console do Firebase.';
-  }
+  const objectUrl = URL.createObjectURL(blobOrigem);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new window.Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Arquivo de imagem inválido ou corrompido.'));
+      el.src = objectUrl;
+    });
 
-  if (code === 'storage/quota-exceeded') {
-    return 'Limite de espaço do Firebase Storage atingido no projeto.';
-  }
+    const origW = img.naturalWidth || img.width || PADRAO_FOTO_ATLETA_PX;
+    const origH = img.naturalHeight || img.height || PADRAO_FOTO_ATLETA_PX;
+    const mimeOrigem = (blobOrigem.type || 'image/jpeg').toLowerCase();
 
-  if (
-    code === 'storage/retry-limit-exceeded' ||
-    combinado.includes('cors') ||
-    combinado.includes('network') ||
-    combinado.includes('failed to fetch')
-  ) {
-    return 'Falha de conexão ou bloqueio de CORS ao enviar a foto para o Storage. Tente novamente ou salve sem foto.';
-  }
+    // Se já está no padrão quadrado <= 800x800 JPEG e dentro do limite seguro do Firestore, reaproveita sem recomprimir
+    if (
+      ehString &&
+      arquivoOuDataUrl.startsWith('data:image/jpeg;base64,') &&
+      origW === origH &&
+      origW <= PADRAO_FOTO_ATLETA_PX &&
+      arquivoOuDataUrl.length <= MAX_FOTO_ATLETA_BYTES
+    ) {
+      return arquivoOuDataUrl;
+    }
 
-  if (code === 'storage/canceled') {
-    return 'Envio da foto cancelado antes de concluir.';
-  }
+    if (
+      !ehString &&
+      origW === origH &&
+      origW <= PADRAO_FOTO_ATLETA_PX &&
+      (mimeOrigem === 'image/jpeg' || mimeOrigem === 'image/jpg')
+    ) {
+      const dataUrlDireta = await blobParaDataUrl(blobOrigem);
+      if (dataUrlDireta.length <= MAX_FOTO_ATLETA_BYTES) {
+        return dataUrlDireta;
+      }
+    }
 
-  if (msg && !msg.includes('please check the error payload for server response')) {
-    return msg;
-  }
+    const menorLado = Math.min(origW, origH);
+    const destino =
+      menorLado >= PADRAO_FOTO_ATLETA_PX ? PADRAO_FOTO_ATLETA_PX : Math.max(100, menorLado);
+    const sx = Math.max(0, Math.round((origW - menorLado) / 2));
+    const sy = Math.max(0, Math.round((origH - menorLado) / 2));
 
-  return `Falha ao enviar a foto para o Storage (${code || 'erro de servidor'}). Verifique se o Storage está ativo e com CORS liberado ou salve sem foto agora.`;
+    const canvas = document.createElement('canvas');
+    canvas.width = destino;
+    canvas.height = destino;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return ehString ? arquivoOuDataUrl : await blobParaDataUrl(blobOrigem);
+    }
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, destino, destino);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, sx, sy, menorLado, menorLado, 0, 0, destino, destino);
+
+    const qualidades = [QUALIDADE_FOTO_ATLETA_JPEG, 0.58, 0.45, 0.35];
+    let dataUrlFinal = '';
+    for (const q of qualidades) {
+      dataUrlFinal = canvas.toDataURL('image/jpeg', q);
+      if (dataUrlFinal.length <= MAX_FOTO_ATLETA_BYTES) {
+        break;
+      }
+    }
+
+    if (!dataUrlFinal || dataUrlFinal.length > 900 * 1024) {
+      throw new Error('A foto ficou muito grande para salvar no banco de dados. Escolha outra imagem.');
+    }
+
+    return dataUrlFinal;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
@@ -256,83 +296,22 @@ export interface AvaliacaoFirestoreDoc {
 }
 
 export const firebaseService = {
-  // Upload de foto do atleta (comprimida JPG/PNG <= 2MB) para o Firebase Storage na pasta /fotos-atletas/
-  async uploadFotoAtleta(arquivoOuDataUrl: Blob | string, nomeAtleta?: string): Promise<string> {
-    const blob =
-      typeof arquivoOuDataUrl === 'string' ? dataUrlParaBlob(arquivoOuDataUrl) : arquivoOuDataUrl;
+  // Processa a foto do atleta no padrão quadrado 800x800 JPEG 70% em base64 para salvar direto no Firestore
+  async uploadFotoAtleta(arquivoOuDataUrl: Blob | string, _nomeAtleta?: string): Promise<string> {
+    if (typeof arquivoOuDataUrl === 'string') {
+      const limpa = arquivoOuDataUrl.trim();
+      if (!limpa.startsWith('data:image/')) {
+        return limpa;
+      }
+      return await normalizarFotoAtleta800JpgBase64(limpa);
+    }
 
-    const mime = (blob.type || 'image/jpeg').toLowerCase();
-    if (!TIPOS_IMAGEM_ATLETA.has(mime)) {
+    const mimeBruto = (arquivoOuDataUrl.type || 'image/jpeg').toLowerCase();
+    if (!TIPOS_IMAGEM_ATLETA.has(mimeBruto)) {
       throw new Error('Formato não aceito. Envie apenas imagens JPG ou PNG.');
     }
 
-    if (blob.size > MAX_FOTO_ATLETA_BYTES) {
-      const tamanhoMb = (blob.size / (1024 * 1024)).toFixed(2).replace('.', ',');
-      throw new Error(
-        `A foto tem ${tamanhoMb} MB e passa do limite máximo de 2 MB. Escolha outra imagem.`
-      );
-    }
-
-    const slug =
-      (nomeAtleta || 'atleta')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/(^-|-$)/g, '')
-        .slice(0, 32) || 'atleta';
-
-    const ext = mime === 'image/png' ? 'png' : 'jpg';
-    const idUnico = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const caminho = `fotos-atletas/${idUnico}-${slug}.${ext}`;
-
-    const enviarNoBucket = async (storageInstancia: ReturnType<typeof getStorage>) => {
-      const storageRef = ref(storageInstancia, caminho);
-      await uploadBytes(storageRef, blob, {
-        contentType: mime === 'image/jpg' ? 'image/jpeg' : mime,
-        cacheControl: 'public,max-age=31536000',
-      });
-      return await getDownloadURL(storageRef);
-    };
-
-    try {
-      return await enviarNoBucket(storage);
-    } catch (erroPrimario: any) {
-      const bucketPrincipal = firebaseConfig.storageBucket || '';
-      const bucketAlternativo = firebaseConfig.projectId
-        ? `${firebaseConfig.projectId}.appspot.com`
-        : '';
-      const codigo = String(erroPrimario?.code || '');
-      const ehErroDesconhecidoOuBucket =
-        codigo === 'storage/unknown' ||
-        codigo === 'storage/bucket-not-found' ||
-        String(erroPrimario?.serverResponse || '').includes('404');
-
-      if (
-        ehErroDesconhecidoOuBucket &&
-        bucketAlternativo &&
-        bucketAlternativo !== bucketPrincipal
-      ) {
-        try {
-          const storageAlternativo = getStorage(app, `gs://${bucketAlternativo}`);
-          return await enviarNoBucket(storageAlternativo);
-        } catch (erroAlternativo) {
-          console.error('Erro no upload Firebase Storage (buckets principal e alternativo):', {
-            bucketPrincipal,
-            erroPrimario,
-            bucketAlternativo,
-            erroAlternativo,
-          });
-        }
-      } else {
-        console.error('Erro no upload Firebase Storage:', {
-          bucketPrincipal,
-          erroPrimario,
-        });
-      }
-
-      throw new Error(traduzirErroStorage(erroPrimario, bucketPrincipal));
-    }
+    return await normalizarFotoAtleta800JpgBase64(arquivoOuDataUrl);
   },
 
   // Cadastrar novo atleta no Firestore com addDoc na coleção 'athletes'
