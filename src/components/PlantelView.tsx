@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Search,
   Filter,
@@ -24,7 +24,6 @@ import {
   Send,
   Copy,
   Shirt,
-  Share2,
 } from 'lucide-react';
 import {
   Atleta,
@@ -561,7 +560,9 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
   const [uniformeRascunho, setUniformeRascunho] = useState<UniformeJogoConfig>({
     ...UNIFORME_CONFIG_VAZIO,
   });
-  const [compartilhandoKitFeedback, setCompartilhandoKitFeedback] = useState<string | null>(null);
+  const [enviandoListaUnificada, setEnviandoListaUnificada] = useState(false);
+  const kitImagemFileRef = useRef<File | null>(null);
+  const whatsappLinkRef = useRef<HTMLAnchorElement | null>(null);
 
   useEffect(() => {
     try {
@@ -1177,13 +1178,18 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     if (categoria) linhas.push(categoria);
     if (dataFmt) linhas.push(diaSemana ? `${dataFmt} - ${diaSemana}` : dataFmt);
     if (horaInicio) linhas.push(`INÍCIO ${horaInicio}`);
-    if (horaChegada) linhas.push(`CHEGADA ${horaChegada}`);
+    if (horaChegada) {
+      const horaChegadaFmt = /h$/i.test(horaChegada)
+        ? horaChegada.toUpperCase()
+        : `${horaChegada}H`;
+      linhas.push(`*CHEGADA ${horaChegadaFmt}*`);
+    }
     if (local) linhas.push(local);
-    linhas.push(`TAXA DE ARBITRAGEM ${taxaMensagemStr}`);
+    linhas.push(`*TAXA DE ARBITRAGEM ${taxaMensagemStr}*`);
     linhas.push(`(PIX ${PIX_CLUBE})`);
-    if (uniforme) linhas.push(`UNIFORME ${uniforme}`);
-    linhas.push('RELAÇÃO DE ATLETAS');
+    if (uniforme) linhas.push(`*UNIFORME: ${uniforme}*`);
     linhas.push('');
+    linhas.push('*RELAÇÃO DE ATLETAS*');
 
     const numCategoriaJogo = extrairNumeroCategoria(categoria);
     const anoBaseCategoria = numCategoriaJogo < 999 ? temporadaVigencia - numCategoriaJogo : null;
@@ -1271,10 +1277,47 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     }
     setAvisoEnviarLista(null);
     setCopiadoListaFeedback(false);
-    setCompartilhandoKitFeedback(null);
     setUniformeRascunho(parseUniformeParaConfig(jogoAtivo));
     setModalConfirmarEnvioAberto(true);
   };
+
+  // Pré-gera o PNG do kit em memória sempre que o modal estiver aberto e o uniforme mudar,
+  // mantendo a ativação do usuário intacta no clique único em [ SIM, ENVIAR LISTA ]
+  useEffect(() => {
+    let ativo = true;
+    if (!modalConfirmarEnvioAberto || uniformeRascunho.todasAsBlusas || !dadosEnvioLista) {
+      kitImagemFileRef.current = null;
+      return;
+    }
+
+    const qtdPecas =
+      uniformeRascunho.camisas.length +
+      uniformeRascunho.shorts.length +
+      uniformeRascunho.meioes.length;
+    if (qtdPecas === 0) {
+      kitImagemFileRef.current = null;
+      return;
+    }
+
+    gerarImagemKitUniformeFile(
+      uniformeRascunho,
+      `${dadosEnvioLista.confronto} · ${dadosEnvioLista.categoria}`
+    )
+      .then((file) => {
+        if (ativo) {
+          kitImagemFileRef.current = file;
+        }
+      })
+      .catch(() => {
+        if (ativo) {
+          kitImagemFileRef.current = null;
+        }
+      });
+
+    return () => {
+      ativo = false;
+    };
+  }, [modalConfirmarEnvioAberto, uniformeRascunho, dadosEnvioLista?.confronto, dadosEnvioLista?.categoria]);
 
   const handleCopiarMensagemLista = async () => {
     if (!dadosEnvioLista?.mensagem) return;
@@ -1365,45 +1408,20 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     });
   };
 
-  const handleCompartilharOuBaixarKit = async () => {
-    if (!dadosEnvioLista || uniformeRascunho.todasAsBlusas) return;
-    try {
-      const file = await gerarImagemKitUniformeFile(
-        uniformeRascunho,
-        `${dadosEnvioLista.confronto} · ${dadosEnvioLista.categoria}`
-      );
-      if (!file) return;
-
-      const nav = navigator as Navigator & {
-        canShare?: (data?: ShareData) => boolean;
-      };
-
-      if (nav.share && nav.canShare?.({ files: [file] })) {
-        await nav.share({
-          files: [file],
-          title: `Uniforme — ${dadosEnvioLista.confronto}`,
-          text: dadosEnvioLista.mensagem,
-        });
-        setCompartilhandoKitFeedback('✓ Kit compartilhado com sucesso!');
-      } else {
-        const url = URL.createObjectURL(file);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = 'uniforme-paduano.png';
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        setCompartilhandoKitFeedback('✓ Imagem do kit baixada! Anexe no WhatsApp junto com a lista.');
-      }
-      setTimeout(() => setCompartilhandoKitFeedback(null), 4000);
-    } catch {
-      setCompartilhandoKitFeedback('Não foi possível gerar a imagem do kit.');
-      setTimeout(() => setCompartilhandoKitFeedback(null), 3500);
-    }
+  const dispararDownloadKitPng = (file: File) => {
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'uniforme-paduano.png';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
-  const handleConfirmarEnvioSalvarUniforme = () => {
+  const handleEnviarListaUnificado = async () => {
+    if (!dadosEnvioLista || enviandoListaUnificada) return;
+
     if (jogoAtivo) {
       const textoUniforme = gerarTextoUniforme(uniformeRascunho);
       const configLimpa: UniformeJogoConfig = uniformeRascunho.todasAsBlusas
@@ -1416,7 +1434,68 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
       };
       Promise.resolve(onSalvarJogo(jogoAtualizado)).catch(() => {});
     }
-    setModalConfirmarEnvioAberto(false);
+
+    const temKitVisual =
+      !uniformeRascunho.todasAsBlusas &&
+      uniformeRascunho.camisas.length +
+        uniformeRascunho.shorts.length +
+        uniformeRascunho.meioes.length >
+        0;
+
+    if (!temKitVisual) {
+      whatsappLinkRef.current?.click();
+      setModalConfirmarEnvioAberto(false);
+      return;
+    }
+
+    setEnviandoListaUnificada(true);
+    try {
+      const kitFile =
+        kitImagemFileRef.current ||
+        (await gerarImagemKitUniformeFile(
+          uniformeRascunho,
+          `${dadosEnvioLista.confronto} · ${dadosEnvioLista.categoria}`
+        ));
+
+      if (!kitFile) {
+        whatsappLinkRef.current?.click();
+        setModalConfirmarEnvioAberto(false);
+        return;
+      }
+
+      const nav = navigator as Navigator & {
+        canShare?: (data?: ShareData) => boolean;
+      };
+
+      if (typeof nav.share === 'function' && nav.canShare?.({ files: [kitFile] })) {
+        try {
+          await nav.share({
+            files: [kitFile],
+            title: `Lista e Uniforme — ${dadosEnvioLista.confronto}`,
+            text: dadosEnvioLista.mensagem,
+          });
+          setModalConfirmarEnvioAberto(false);
+          setSalvandoFeedback('✓ Lista e imagem do kit enviadas juntas!');
+          setTimeout(() => setSalvandoFeedback(null), 4000);
+          return;
+        } catch (err: any) {
+          if (err?.name === 'AbortError') {
+            return;
+          }
+          // Se o navegador/iframe bloquear Web Share API, cai no fluxo abaixo (baixa imagem + abre WhatsApp)
+        }
+      }
+
+      dispararDownloadKitPng(kitFile);
+      whatsappLinkRef.current?.click();
+      setModalConfirmarEnvioAberto(false);
+      setSalvandoFeedback(
+        '✓ Lista aberta no WhatsApp e imagem do kit baixada para anexar junto!'
+      );
+      setTimeout(() => setSalvandoFeedback(null), 5000);
+    } finally {
+      setEnviandoListaUnificada(false);
+    }
   };
 
   // Atletas elegíveis para convocação e substituição no modal: apenas mesma categoria ou inferior
@@ -2962,14 +3041,9 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
                         <span className="text-[11px] font-black uppercase tracking-wide text-blue-700 dark:text-blue-300">
                           Desenho do Kit Selecionado
                         </span>
-                        <button
-                          type="button"
-                          onClick={handleCompartilharOuBaixarKit}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-black bg-blue-600 hover:bg-blue-700 text-white transition cursor-pointer shadow-2xs"
-                        >
-                          <Share2 className="w-3.5 h-3.5" />
-                          <span>Compartilhar / Baixar Imagem do Kit</span>
-                        </button>
+                        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                          Será enviado junto ao clicar em SIM, ENVIAR LISTA
+                        </span>
                       </div>
                       <div className="flex items-center justify-center gap-3 flex-wrap py-1">
                         {uniformeRascunho.camisas.map((c) => (
@@ -3014,11 +3088,6 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
                           </div>
                         ))}
                       </div>
-                      {compartilhandoKitFeedback && (
-                        <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 text-center">
-                          {compartilhandoKitFeedback}
-                        </div>
-                      )}
                     </div>
                   )}
               </div>
@@ -3053,24 +3122,35 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
             </div>
 
             <div className="p-4 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setModalConfirmarEnvioAberto(false)}
-                className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition cursor-pointer"
-              >
-                CANCELAR
-              </button>
               <a
+                ref={whatsappLinkRef}
                 href={dadosEnvioLista.whatsappUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={handleConfirmarEnvioSalvarUniforme}
+                className="hidden"
+                aria-hidden="true"
+                tabIndex={-1}
+              >
+                WhatsApp
+              </a>
+              <button
+                type="button"
+                onClick={() => setModalConfirmarEnvioAberto(false)}
+                disabled={enviandoListaUnificada}
+                className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition cursor-pointer disabled:opacity-50"
+              >
+                CANCELAR
+              </button>
+              <button
+                type="button"
+                onClick={handleEnviarListaUnificado}
+                disabled={enviandoListaUnificada}
                 style={{ backgroundColor: '#25D366', color: '#ffffff' }}
-                className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black text-white hover:opacity-95 transition shadow-sm inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black text-white hover:opacity-95 transition shadow-sm inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
                 <Send className="w-4 h-4 shrink-0" />
-                <span>SIM, ENVIAR LISTA</span>
-              </a>
+                <span>{enviandoListaUnificada ? 'ENVIANDO...' : 'SIM, ENVIAR LISTA'}</span>
+              </button>
             </div>
           </div>
         </div>
