@@ -66,11 +66,15 @@
       "properties": {
         "id": { "type": "string" },
         "adversario": { "type": "string" },
+        "timeCasa": { "type": "string" },
+        "fase": { "type": "string" },
         "dataJogo": { "type": "string" },
         "hora": { "type": "string" },
         "categoria": { "type": "string" },
         "local": { "type": "string" },
         "tipo": { "type": "string" },
+        "taxaArbitragem": { "type": "number" },
+        "uniforme": { "type": "string" },
         "placar": { "type": "string" },
         "realizado": { "type": "boolean" }
       },
@@ -171,6 +175,29 @@
         "atualizadoEm": { "type": "string" }
       },
       "required": ["lista"]
+    },
+    "LancamentoArbitragemJogo": {
+      "title": "LancamentoArbitragemJogo",
+      "description": "Lançamento financeiro automático da taxa de arbitragem vinculado ao jogo",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "jogoId": { "type": "string" },
+        "competicaoNome": { "type": "string" },
+        "fase": { "type": "string" },
+        "categoria": { "type": "string" },
+        "timeCasa": { "type": "string" },
+        "adversario": { "type": "string" },
+        "dataJogo": { "type": "string" },
+        "hora": { "type": "string" },
+        "local": { "type": "string" },
+        "valor": { "type": "number" },
+        "pago": { "type": "boolean" },
+        "criadoEm": { "type": "string" },
+        "atualizadoEm": { "type": "string" },
+        "pagoEm": { "type": "string" }
+      },
+      "required": ["id", "jogoId", "valor"]
     }
   },
   "firestore": {
@@ -201,6 +228,10 @@
     "/financeiro_atletas/{atletaId}": {
       "schema": "RegistroFinanceiroAtleta",
       "description": "Registros financeiros individuais por atleta"
+    },
+    "/financeiro_arbitragem/{jogoId}": {
+      "schema": "LancamentoArbitragemJogo",
+      "description": "Taxas de arbitragem geradas automaticamente a partir da agenda de jogos"
     },
     "/configuracoes/{docId}": {
       "schema": "ConfiguracaoCategorias",

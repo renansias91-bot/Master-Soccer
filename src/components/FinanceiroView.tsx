@@ -20,6 +20,7 @@ import {
   Atleta,
   ItemCompeticaoTaxa,
   RegistroFinanceiroAtleta,
+  LancamentoArbitragemJogo,
   MesAno,
   MESES_DO_ANO,
 } from '../types';
@@ -41,8 +42,10 @@ interface FinanceiroViewProps {
   categorias: string[];
   competicoes: ItemCompeticaoTaxa[];
   registrosFinanceiros: Record<string, RegistroFinanceiroAtleta>;
+  lancamentosArbitragem?: LancamentoArbitragemJogo[];
   onAtualizarCompeticoes: (comps: ItemCompeticaoTaxa[]) => void;
   onAtualizarRegistro: (registro: RegistroFinanceiroAtleta) => void;
+  onAtualizarLancamentoArbitragem?: (lancamento: LancamentoArbitragemJogo) => void;
   onExibirToast: (msg: string) => void;
   onAbrirAlterarSenha?: () => void;
   onBloquearFinanceiro?: () => void;
@@ -53,8 +56,10 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
   categorias,
   competicoes,
   registrosFinanceiros,
+  lancamentosArbitragem = [],
   onAtualizarCompeticoes,
   onAtualizarRegistro,
+  onAtualizarLancamentoArbitragem,
   onExibirToast,
   onAbrirAlterarSenha,
   onBloquearFinanceiro,
@@ -72,6 +77,7 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
   });
   const [abaCategoriaAberta, setAbaCategoriaAberta] = useState<boolean>(false);
   const [abaCompeticoesAberta, setAbaCompeticoesAberta] = useState<boolean>(false);
+  const [abaArbitragemAberta, setAbaArbitragemAberta] = useState<boolean>(false);
   const [buscaCompeticao, setBuscaCompeticao] = useState<string>('');
   const [competicaoChipFiltro, setCompeticaoChipFiltro] = useState<string>('TODAS');
   const [busca, setBusca] = useState<string>('');
@@ -222,6 +228,30 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
       await firebaseService.salvarRegistroFinanceiroAtleta(novoReg);
     } catch (e) {
       console.warn('Erro ao salvar taxa de jogo no Firestore:', e);
+    }
+  };
+
+  // Alternar pagamento de Taxa de Arbitragem vinculada a jogo
+  const handleToggleArbitragemJogo = async (lancamento: LancamentoArbitragemJogo) => {
+    const novoPago = !lancamento.pago;
+    const atualizado: LancamentoArbitragemJogo = {
+      ...lancamento,
+      pago: novoPago,
+      atualizadoEm: new Date().toISOString(),
+      pagoEm: novoPago ? new Date().toISOString() : undefined,
+    };
+    storageService.salvarLancamentoArbitragem(atualizado);
+    onAtualizarLancamentoArbitragem?.(atualizado);
+    try {
+      await firebaseService.salvarLancamentoArbitragem(atualizado);
+      onExibirToast(
+        novoPago
+          ? `Taxa de arbitragem (${atualizado.competicaoNome}) marcada como PAGA!`
+          : `Taxa de arbitragem (${atualizado.competicaoNome}) marcada como PENDENTE.`
+      );
+    } catch (e) {
+      console.warn('Erro ao salvar arbitragem no Firestore (offline):', e);
+      onExibirToast('Status da taxa de arbitragem salvo localmente.');
     }
   };
 
@@ -522,6 +552,10 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
       (comp.categoria && comp.categoria.toLowerCase().includes(termo));
     return matchChip && matchBusca;
   });
+
+  const lancamentosArbitragemVisiveis = lancamentosArbitragem.filter(
+    (l) => categoriaFiltro === 'TODAS' || l.categoria === categoriaFiltro
+  );
 
   return (
     <div className="space-y-6 pb-[120px] max-w-7xl mx-auto">
@@ -1299,6 +1333,111 @@ export const FinanceiroView: React.FC<FinanceiroViewProps> = ({
                       </div>
                     )}
                   </>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* SEÇÃO DOBRÁVEL DE TAXAS DE ARBITRAGEM POR JOGO (VINCULADAS AUTOMATICAMENTE AO JOGO) */}
+          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setAbaArbitragemAberta((prev) => !prev)}
+              className="w-full min-h-[48px] px-4 py-3 flex items-center justify-between gap-2 text-left bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition cursor-pointer"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <DollarSign className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <h3 className="text-[15px] font-black uppercase tracking-tight text-slate-900 dark:text-white truncate">
+                  Taxas de Arbitragem dos Jogos ({lancamentosArbitragemVisiveis.length})
+                </h3>
+              </div>
+              {abaArbitragemAberta ? (
+                <ChevronDown className="w-5 h-5 text-slate-600 dark:text-slate-300 shrink-0" />
+              ) : (
+                <ChevronRight className="w-5 h-5 text-slate-600 dark:text-slate-300 shrink-0" />
+              )}
+            </button>
+
+            {abaArbitragemAberta && (
+              <div className="p-4 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                <p className="text-[13px] text-slate-500 dark:text-slate-400 font-medium">
+                  Lançamentos gerados automaticamente ao informar a Taxa de Arbitragem na criação ou edição do jogo.
+                </p>
+
+                {lancamentosArbitragemVisiveis.length === 0 ? (
+                  <div className="p-5 text-center bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-[14px] text-slate-600 dark:text-slate-300">
+                    Nenhuma taxa de arbitragem registrada para esta categoria ainda.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {lancamentosArbitragemVisiveis.map((lanc) => {
+                      const advLimpo = (lanc.adversario || '').replace(/^vs\.?\s+/i, '').trim();
+                      const confronto = lanc.timeCasa
+                        ? `${lanc.timeCasa} X ${advLimpo}`
+                        : lanc.adversario;
+
+                      return (
+                        <div
+                          key={lanc.id}
+                          className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
+                            lanc.pago
+                              ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800'
+                              : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-black px-2 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
+                                {lanc.categoria}
+                              </span>
+                              <span className="text-sm font-black text-slate-900 dark:text-white truncate">
+                                {confronto}
+                              </span>
+                              <span
+                                className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase ${
+                                  lanc.pago
+                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                                    : 'bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200'
+                                }`}
+                              >
+                                {lanc.pago ? 'PAGO' : 'PENDENTE'}
+                              </span>
+                            </div>
+                            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                              {lanc.competicaoNome}
+                              {lanc.fase ? ` · ${lanc.fase}` : ''} · {lanc.dataJogo}
+                              {lanc.hora ? ` às ${lanc.hora}` : ''}
+                              {lanc.local ? ` · ${lanc.local}` : ''}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                            <span className="text-base font-black font-mono text-slate-900 dark:text-white">
+                              {formatarMoeda(lanc.valor)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleArbitragemJogo(lanc)}
+                              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                                lanc.pago
+                                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+                                  : 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 hover:bg-emerald-600 hover:text-white'
+                              }`}
+                            >
+                              {lanc.pago ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                  <span>PAGO</span>
+                                </>
+                              ) : (
+                                <span>Marcar PAGO</span>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             )}

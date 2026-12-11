@@ -20,7 +20,7 @@ import {
 
 import { getAuth, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { Atleta, AvaliacaoJogo, ItemCompeticaoTaxa, RegistroFinanceiroAtleta, JogoAgenda, TesteFisicoAtleta, ModeloTesteFisico, ResultadoTestePersonalizado, CandidatoPeneira, PosicaoPeneira } from '../types';
+import { Atleta, AvaliacaoJogo, ItemCompeticaoTaxa, RegistroFinanceiroAtleta, LancamentoArbitragemJogo, JogoAgenda, TesteFisicoAtleta, ModeloTesteFisico, ResultadoTestePersonalizado, CandidatoPeneira, PosicaoPeneira } from '../types';
 import { normalizarCompeticao, normalizarRegistroFinanceiro } from './storage';
 import { isAdmPrincipalEmail } from './financeiroAuth';
 import { formatarRg } from '../utils/documentoUtils';
@@ -838,6 +838,79 @@ export const firebaseService = {
   },
 
   // ==========================================
+  // LANÇAMENTOS DE ARBITRAGEM POR JOGO (FINANCEIRO)
+  // ==========================================
+  async salvarLancamentoArbitragem(lancamento: LancamentoArbitragemJogo): Promise<void> {
+    const path = `financeiro_arbitragem/${lancamento.jogoId}`;
+    const payload = cleanFirestoreData({
+      id: lancamento.id,
+      jogoId: lancamento.jogoId,
+      competicaoNome: (lancamento.competicaoNome || '').trim(),
+      fase: (lancamento.fase || '').trim(),
+      categoria: lancamento.categoria || '',
+      timeCasa: (lancamento.timeCasa || '').trim(),
+      adversario: (lancamento.adversario || '').trim(),
+      dataJogo: lancamento.dataJogo || '',
+      hora: lancamento.hora || '',
+      local: (lancamento.local || '').trim(),
+      valor: Math.max(0, Number(lancamento.valor) || 0),
+      pago: Boolean(lancamento.pago),
+      criadoEm: lancamento.criadoEm || new Date().toISOString(),
+      atualizadoEm: new Date().toISOString(),
+      ...(lancamento.pagoEm ? { pagoEm: lancamento.pagoEm } : {}),
+    });
+
+    try {
+      await setDoc(doc(db, 'financeiro_arbitragem', lancamento.jogoId), payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  },
+
+  async excluirLancamentoArbitragem(jogoId: string): Promise<void> {
+    const path = `financeiro_arbitragem/${jogoId}`;
+    try {
+      await deleteDoc(doc(db, 'financeiro_arbitragem', jogoId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  },
+
+  observarLancamentosArbitragem(onLista: (lista: LancamentoArbitragemJogo[]) => void): () => void {
+    const unsub = onSnapshot(
+      collection(db, 'financeiro_arbitragem'),
+      (snapshot) => {
+        const lista: LancamentoArbitragemJogo[] = [];
+        snapshot.forEach((docSnap) => {
+          const d = docSnap.data();
+          lista.push({
+            id: d.id || `arb-${docSnap.id}`,
+            jogoId: d.jogoId || docSnap.id,
+            competicaoNome: d.competicaoNome || '',
+            fase: d.fase || '',
+            categoria: d.categoria || '',
+            timeCasa: d.timeCasa || '',
+            adversario: d.adversario || '',
+            dataJogo: d.dataJogo || '',
+            hora: d.hora || '',
+            local: d.local || '',
+            valor: Math.max(0, Number(d.valor) || 0),
+            pago: Boolean(d.pago),
+            criadoEm: d.criadoEm || '',
+            atualizadoEm: d.atualizadoEm || '',
+            pagoEm: d.pagoEm || undefined,
+          });
+        });
+        onLista(lista);
+      },
+      (error) => {
+        console.warn('Snapshot financeiro_arbitragem offline ou pausado:', error.message);
+      }
+    );
+    return unsub;
+  },
+
+  // ==========================================
   // JOGOS DA AGENDA
   // ==========================================
   async salvarJogo(jogo: JogoAgenda): Promise<void> {
@@ -845,11 +918,17 @@ export const firebaseService = {
     const payload = cleanFirestoreData({
       id: jogo.id,
       adversario: (jogo.adversario || '').trim(),
+      timeCasa: (jogo.timeCasa || '').trim(),
+      fase: (jogo.fase || '').trim(),
       dataJogo: jogo.dataJogo || '',
       hora: jogo.hora || '',
       categoria: jogo.categoria || 'SUB-15',
       local: jogo.local || '',
       tipo: jogo.tipo || 'Campeonato',
+      ...(jogo.taxaArbitragem !== undefined && !isNaN(Number(jogo.taxaArbitragem))
+        ? { taxaArbitragem: Math.max(0, Number(jogo.taxaArbitragem)) }
+        : {}),
+      uniforme: (jogo.uniforme || '').trim(),
       placar: jogo.placar || '',
       realizado: Boolean(jogo.realizado),
       observacoesGerais: jogo.observacoesGerais || '',
@@ -895,11 +974,20 @@ export const firebaseService = {
           jogos.push({
             id: d.id || docSnap.id,
             adversario: d.adversario || '',
+            timeCasa: d.timeCasa || '',
+            fase: d.fase || '',
             dataJogo: d.dataJogo || '',
             hora: d.hora || '',
             categoria: d.categoria || 'SUB-15',
             local: d.local || '',
             tipo: d.tipo || 'Campeonato',
+            taxaArbitragem:
+              d.taxaArbitragem !== undefined &&
+              d.taxaArbitragem !== null &&
+              !isNaN(Number(d.taxaArbitragem))
+                ? Number(d.taxaArbitragem)
+                : undefined,
+            uniforme: d.uniforme || '',
             placar: d.placar || '',
             realizado: Boolean(d.realizado),
             observacoesGerais: d.observacoesGerais || '',

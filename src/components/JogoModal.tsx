@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { X, Calendar, Clock, MapPin, Shield, CheckCircle2 } from 'lucide-react';
+import { X, Calendar, Clock, MapPin, Shield, CheckCircle2, Trophy, DollarSign, Shirt } from 'lucide-react';
 import { JogoAgenda, ItemCompeticaoTaxa } from '../types';
-import { formatarDataExibicao } from '../utils/dateUtils';
+import { formatarDataExibicao, obterDiaSemanaPtBr, calcularHoraChegada } from '../utils/dateUtils';
 import { normalizarNomeCompeticao } from '../services/storage';
 import { SeletorHorarioModal } from './SeletorHorarioModal';
 
@@ -32,12 +32,16 @@ export const JogoModal: React.FC<JogoModalProps> = ({
   competicoesFinanceiro = [],
   competicoesSistema,
 }) => {
+  const [timeCasa, setTimeCasa] = useState('');
   const [adversario, setAdversario] = useState('');
+  const [fase, setFase] = useState('');
   const [dataJogo, setDataJogo] = useState('');
   const [hora, setHora] = useState('');
   const [categoria, setCategoria] = useState('');
   const [local, setLocal] = useState('');
   const [tipo, setTipo] = useState('');
+  const [taxaArbitragem, setTaxaArbitragem] = useState('');
+  const [uniforme, setUniforme] = useState('');
   const [erro, setErro] = useState('');
   const [seletorHoraAberto, setSeletorHoraAberto] = useState(false);
 
@@ -45,20 +49,32 @@ export const JogoModal: React.FC<JogoModalProps> = ({
     if (!isOpen) return;
 
     if (jogoEditando) {
+      setTimeCasa(jogoEditando.timeCasa || '');
       setAdversario(jogoEditando.adversario || '');
+      setFase(jogoEditando.fase || '');
       setDataJogo(formatarDataExibicao(jogoEditando.dataJogo) || '');
       setHora(jogoEditando.hora || '');
       setCategoria(jogoEditando.categoria || '');
       setLocal(jogoEditando.local || '');
       setTipo(jogoEditando.tipo || '');
+      setTaxaArbitragem(
+        jogoEditando.taxaArbitragem !== undefined && jogoEditando.taxaArbitragem !== null
+          ? String(jogoEditando.taxaArbitragem)
+          : ''
+      );
+      setUniforme(jogoEditando.uniforme || '');
     } else {
       // Todos os campos abrem completamente EM BRANCO ao cadastrar novo jogo
+      setTimeCasa('');
       setAdversario('');
+      setFase('');
       setDataJogo('');
       setHora('');
       setCategoria('');
       setLocal('');
       setTipo('');
+      setTaxaArbitragem('');
+      setUniforme('');
     }
     setErro('');
     setSeletorHoraAberto(false);
@@ -100,16 +116,26 @@ export const JogoModal: React.FC<JogoModalProps> = ({
       ? adversario.trim()
       : `vs ${adversario.trim()}`;
 
+    const taxaTrim = taxaArbitragem.trim();
+    const taxaParsed = taxaTrim !== '' ? parseFloat(taxaTrim.replace(',', '.')) : NaN;
+    const taxaValor =
+      !isNaN(taxaParsed) && taxaParsed >= 0 ? Number(taxaParsed.toFixed(2)) : undefined;
+
     const novoJogo: JogoAgenda = {
       id: jogoEditando ? jogoEditando.id : `jogo-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       adversario: adversarioFormatado,
+      timeCasa: timeCasa.trim(),
+      fase: fase.trim(),
       dataJogo: dataJogo.trim(),
       hora: hora.trim(),
       categoria: categoria.trim(),
       local: local.trim(),
       tipo: tipo.trim(),
+      ...(taxaValor !== undefined ? { taxaArbitragem: taxaValor } : {}),
+      uniforme: uniforme.trim(),
       placar: jogoEditando?.placar,
       realizado: Boolean(jogoEditando?.realizado),
+      observacoesGerais: jogoEditando?.observacoesGerais,
       criadoEm: jogoEditando?.criadoEm || new Date().toISOString(),
       escalacao: jogoEditando?.escalacao || {},
       formacao: jogoEditando?.formacao,
@@ -119,9 +145,12 @@ export const JogoModal: React.FC<JogoModalProps> = ({
     onClose();
   };
 
+  const diaSemanaPreview = obterDiaSemanaPtBr(dataJogo);
+  const horaChegadaPreview = calcularHoraChegada(hora);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
-      <div className="relative w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden my-6">
+      <div className="relative w-full max-w-lg max-h-[92vh] overflow-y-auto bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 my-auto">
         {/* Topo do Modal */}
         <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
           <div className="flex items-center gap-3">
@@ -154,32 +183,62 @@ export const JogoModal: React.FC<JogoModalProps> = ({
             </div>
           )}
 
-          {/* Adversário */}
-          <div data-tour="jogo-input-adversario">
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1">
-              Adversário *
-            </label>
-            <div className="relative">
-              <input
-                type="text"
-                value={adversario}
-                onChange={(e) => setAdversario(e.target.value)}
-                placeholder="Ex: Tigres ou Brescia"
-                className="w-full h-10 pl-3.5 pr-10 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
-              />
-              <button
-                type="button"
-                onClick={() => setAdversario('')}
-                title="Limpar adversário"
-                aria-label="Limpar adversário"
-                className={`absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md transition cursor-pointer ${
-                  adversario
-                    ? 'text-slate-500 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-700'
-                    : 'text-slate-300 dark:text-slate-600 cursor-default'
-                }`}
-              >
-                <X className="w-4 h-4" />
-              </button>
+          {/* Time da Casa e Adversário */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1">
+                Time da Casa
+              </label>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={timeCasa}
+                  onChange={(e) => setTimeCasa(e.target.value)}
+                  placeholder="Ex: Master Soccer"
+                  className="w-full h-10 pl-3.5 pr-10 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                />
+                <button
+                  type="button"
+                  onClick={() => setTimeCasa('')}
+                  title="Limpar time da casa"
+                  aria-label="Limpar time da casa"
+                  className={`absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md transition cursor-pointer ${
+                    timeCasa
+                      ? 'text-slate-500 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-700'
+                      : 'text-slate-300 dark:text-slate-600 cursor-default'
+                  }`}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div data-tour="jogo-input-adversario">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1">
+                Adversário *
+              </label>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={adversario}
+                  onChange={(e) => setAdversario(e.target.value)}
+                  placeholder="Ex: Tigres ou Brescia"
+                  className="w-full h-10 pl-3.5 pr-10 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                />
+                <button
+                  type="button"
+                  onClick={() => setAdversario('')}
+                  title="Limpar adversário"
+                  aria-label="Limpar adversário"
+                  className={`absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md transition cursor-pointer ${
+                    adversario
+                      ? 'text-slate-500 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-700'
+                      : 'text-slate-300 dark:text-slate-600 cursor-default'
+                  }`}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
 
@@ -214,6 +273,11 @@ export const JogoModal: React.FC<JogoModalProps> = ({
                   <X className="w-4 h-4" />
                 </button>
               </div>
+              {diaSemanaPreview && (
+                <p className="text-[11px] font-bold text-blue-600 dark:text-blue-400 mt-1">
+                  Dia: {diaSemanaPreview}
+                </p>
+              )}
             </div>
 
             <div>
@@ -249,6 +313,11 @@ export const JogoModal: React.FC<JogoModalProps> = ({
                   <X className="w-4 h-4" />
                 </button>
               </div>
+              {horaChegadaPreview && (
+                <p className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 mt-1">
+                  Chegada (-1h): {horaChegadaPreview}
+                </p>
+              )}
             </div>
           </div>
 
@@ -361,6 +430,36 @@ export const JogoModal: React.FC<JogoModalProps> = ({
             })()}
           </div>
 
+          {/* Fase */}
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
+              <Trophy className="w-3.5 h-3.5 text-amber-500" />
+              Fase
+            </label>
+            <div className="relative">
+              <input
+                type="text"
+                value={fase}
+                onChange={(e) => setFase(e.target.value)}
+                placeholder="Ex: Fase de Grupos, Quartas de Final, Semifinal, Final..."
+                className="w-full h-10 pl-3.5 pr-10 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+              />
+              <button
+                type="button"
+                onClick={() => setFase('')}
+                title="Limpar fase"
+                aria-label="Limpar fase"
+                className={`absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md transition cursor-pointer ${
+                  fase
+                    ? 'text-slate-500 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-700'
+                    : 'text-slate-300 dark:text-slate-600 cursor-default'
+                }`}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
           {/* Local / Campo */}
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
@@ -388,6 +487,54 @@ export const JogoModal: React.FC<JogoModalProps> = ({
               >
                 <X className="w-4 h-4" />
               </button>
+            </div>
+          </div>
+
+          {/* Taxa de Arbitragem e Uniforme */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
+                <DollarSign className="w-3.5 h-3.5 text-emerald-600" />
+                Taxa de Arbitragem (R$)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={taxaArbitragem}
+                onChange={(e) => setTaxaArbitragem(e.target.value)}
+                placeholder="Ex: 150.00"
+                className="w-full h-10 px-3.5 py-2 text-sm font-mono font-bold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
+                <Shirt className="w-3.5 h-3.5 text-blue-600" />
+                Uniforme
+              </label>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={uniforme}
+                  onChange={(e) => setUniforme(e.target.value)}
+                  placeholder="Ex: Azul, Branco..."
+                  className="w-full h-10 pl-3.5 pr-10 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setUniforme('')}
+                  title="Limpar uniforme"
+                  aria-label="Limpar uniforme"
+                  className={`absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md transition cursor-pointer ${
+                    uniforme
+                      ? 'text-slate-500 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-700'
+                      : 'text-slate-300 dark:text-slate-600 cursor-default'
+                  }`}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
 

@@ -16,6 +16,7 @@ import {
   ModeloTesteFisico,
   Trofeu,
   CandidatoPeneira,
+  LancamentoArbitragemJogo,
 } from '../types';
 
 const STORAGE_KEY_ATLETAS = 'mastersoccer_atletas_v2';
@@ -23,6 +24,7 @@ const STORAGE_KEY_AVALIACOES = 'mastersoccer_avaliacoes_v2';
 const STORAGE_KEY_CATEGORIAS = 'mastersoccer_categorias_v2';
 const STORAGE_KEY_COMPETICOES = 'mastersoccer_competicoes_v2';
 const STORAGE_KEY_FINANCEIRO_ATLETAS = 'mastersoccer_financeiro_atletas_v2';
+const STORAGE_KEY_FINANCEIRO_ARBITRAGEM = 'mastersoccer_financeiro_arbitragem_v1';
 const STORAGE_KEY_VALOR_MENSALIDADE = 'mastersoccer_valor_mensalidade_v2';
 const STORAGE_KEY_JOGOS_AGENDA = 'mastersoccer_jogos_agenda_v2';
 const STORAGE_KEY_TESTES_FISICOS = 'mastersoccer_testes_fisicos_v2';
@@ -828,6 +830,41 @@ export const storageService = {
     };
   },
 
+  // Lançamentos de Taxa de Arbitragem vinculados a Jogos
+  getLancamentosArbitragem(): LancamentoArbitragemJogo[] {
+    try {
+      const data = localStorage.getItem(STORAGE_KEY_FINANCEIRO_ARBITRAGEM);
+      if (data) {
+        const parsed = JSON.parse(data);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) {
+      console.warn('Erro ao ler lançamentos de arbitragem do storage', e);
+    }
+    return [];
+  },
+
+  salvarLancamentosArbitragem(lista: LancamentoArbitragemJogo[]): void {
+    localStorage.setItem(STORAGE_KEY_FINANCEIRO_ARBITRAGEM, JSON.stringify(lista));
+  },
+
+  salvarLancamentoArbitragem(item: LancamentoArbitragemJogo): LancamentoArbitragemJogo[] {
+    const atuais = this.getLancamentosArbitragem();
+    const idx = atuais.findIndex((l) => l.jogoId === item.jogoId || l.id === item.id);
+    const proximos =
+      idx >= 0
+        ? atuais.map((l, i) => (i === idx ? item : l))
+        : [item, ...atuais];
+    this.salvarLancamentosArbitragem(proximos);
+    return proximos;
+  },
+
+  excluirLancamentoArbitragemPorJogoId(jogoId: string): LancamentoArbitragemJogo[] {
+    const proximos = this.getLancamentosArbitragem().filter((l) => l.jogoId !== jogoId);
+    this.salvarLancamentosArbitragem(proximos);
+    return proximos;
+  },
+
   // ==========================================
   // AGENDA DE JOGOS
   // ==========================================
@@ -1018,6 +1055,7 @@ export const storageService = {
     localStorage.removeItem(STORAGE_KEY_CATEGORIAS);
     localStorage.removeItem(STORAGE_KEY_COMPETICOES);
     localStorage.removeItem(STORAGE_KEY_FINANCEIRO_ATLETAS);
+    localStorage.removeItem(STORAGE_KEY_FINANCEIRO_ARBITRAGEM);
     localStorage.removeItem(STORAGE_KEY_VALOR_MENSALIDADE);
     localStorage.removeItem(STORAGE_KEY_JOGOS_AGENDA);
     localStorage.removeItem(STORAGE_KEY_TESTES_FISICOS);

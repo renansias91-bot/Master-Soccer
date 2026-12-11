@@ -21,10 +21,25 @@ import {
   ArrowLeft,
   FileText,
   RotateCcw,
+  Send,
+  Copy,
 } from 'lucide-react';
-import { Atleta, AvaliacaoJogo, JogoAgenda, POSICOES_JOGO, AtletaEscalado } from '../types';
+import {
+  Atleta,
+  AvaliacaoJogo,
+  JogoAgenda,
+  POSICOES_JOGO,
+  AtletaEscalado,
+  isPosicaoGoleiro,
+} from '../types';
 import { storageService } from '../services/storage';
-import { formatarDataExibicao, dataHoraParaValorOrdenacao } from '../utils/dateUtils';
+import {
+  formatarDataExibicao,
+  dataHoraParaValorOrdenacao,
+  obterDiaSemanaPtBr,
+  calcularHoraChegada,
+} from '../utils/dateUtils';
+import { PIX_CLUBE } from '../constants/clubeConfig';
 import { obterIniciaisApelido } from '../utils/apelidoUtils';
 import {
   SlotPosicaoCampinho,
@@ -425,9 +440,14 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
   const [avisosRepetirEscalacao, setAvisosRepetirEscalacao] = useState<string[]>([]);
   const [modalConfirmarRepetirAberto, setModalConfirmarRepetirAberto] = useState(false);
 
-  // Estados para Modais de Súmula Oficial e Estratégia de Jogo
+  // Estados para Modais de Súmula Oficial, Estratégia de Jogo e Enviar Lista
   const [modalSumulaAberto, setModalSumulaAberto] = useState(false);
   const [modalEstrategiaAberto, setModalEstrategiaAberto] = useState(false);
+  const [temAlteracaoNaoSalva, setTemAlteracaoNaoSalva] = useState(false);
+  const [salvamentoConfirmadoLocal, setSalvamentoConfirmadoLocal] = useState(false);
+  const [avisoEnviarLista, setAvisoEnviarLista] = useState<string | null>(null);
+  const [modalConfirmarEnvioAberto, setModalConfirmarEnvioAberto] = useState(false);
+  const [copiadoListaFeedback, setCopiadoListaFeedback] = useState(false);
 
   useEffect(() => {
     try {
@@ -475,11 +495,23 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
   useEffect(() => {
     setAvisosRepetirEscalacao([]);
     setModalConfirmarRepetirAberto(false);
+    setTemAlteracaoNaoSalva(false);
+    setSalvamentoConfirmadoLocal(false);
+    setAvisoEnviarLista(null);
+    setModalConfirmarEnvioAberto(false);
+    setCopiadoListaFeedback(false);
   }, [jogoAtivoId]);
+
+  const marcarEscalacaoAlterada = () => {
+    setTemAlteracaoNaoSalva(true);
+    setSalvamentoConfirmadoLocal(false);
+    setAvisoEnviarLista(null);
+  };
 
   const handleTrocarFormacao = (novaFormacao: string) => {
     setFormacao(novaFormacao);
     setEscalacaoMap((prev) => remapearEscalacaoParaFormacao(prev, novaFormacao));
+    marcarEscalacaoAlterada();
     const gruposNovos = obterGruposEscalacaoDaFormacao(novaFormacao);
     if (posicaoAberta && !gruposNovos.some((g) => g.key === posicaoAberta)) {
       setPosicaoAberta(null);
@@ -548,6 +580,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
   // Regra de travamento: cada jogador fica TRAVADO exatamente na vaga onde foi colocado.
   // Se a vaga daquela posição já estiver cheia, desmarca quem estava na vaga e coloca o novo no MESMO lugar, sem empurrar ninguém para outra posição.
   const handleToggleTitular = (atleta: Atleta, grupo?: GrupoPosicaoFormacao) => {
+    marcarEscalacaoAlterada();
     setEscalacaoMap((prev) => {
       const copy = { ...prev };
       const escaladoAtual = copy[atleta.id];
@@ -652,6 +685,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
 
   // 1 CLIQUE JÁ CONVOCA / DESCONVOCA: [Reserva]
   const handleToggleReserva = (atleta: Atleta) => {
+    marcarEscalacaoAlterada();
     setEscalacaoMap((prev) => {
       const copy = { ...prev };
       const escaladoAtual = copy[atleta.id];
@@ -702,6 +736,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     const slotObj = slots.find((s) => normalizarSlotId(s.id) === normSlot);
     const nomePosicao = slotObj?.nomeCompleto || slotObj?.label || 'Titular';
 
+    marcarEscalacaoAlterada();
     setEscalacaoMap((prev) => {
       const copy = { ...prev };
 
@@ -730,6 +765,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
 
   // Troca titular e reserva
   const handleTrocarTitularReserva = (titularId: string, reservaId: string) => {
+    marcarEscalacaoAlterada();
     setEscalacaoMap((prev) => {
       const copy = { ...prev };
       const titAtual = copy[titularId];
@@ -771,6 +807,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
 
   // Mover titular para o banco
   const handleMoverParaBanco = (atletaId: string) => {
+    marcarEscalacaoAlterada();
     setEscalacaoMap((prev) => {
       const atual = prev[atletaId];
       if (!atual) return prev;
@@ -798,6 +835,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     const slotObj = slots.find((s) => normalizarSlotId(s.id) === targetSlotId);
     const nomePosicao = posicaoJogo || slotObj?.nomeCompleto || slotObj?.label || 'Titular';
 
+    marcarEscalacaoAlterada();
     setEscalacaoMap((prev) => {
       const copy = { ...prev };
       for (const id in copy) {
@@ -830,6 +868,9 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
 
     try {
       await onSalvarJogo(jogoAtualizado);
+      setTemAlteracaoNaoSalva(false);
+      setSalvamentoConfirmadoLocal(true);
+      setAvisoEnviarLista(null);
       const total = Object.keys(escalacaoMap).length;
       const titulares = Object.values(escalacaoMap).filter((e) => e.titular).length;
       const reservas = total - titulares;
@@ -838,7 +879,8 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
       );
       setTimeout(() => setSalvandoFeedback(null), 4000);
     } catch (err: any) {
-      alert(`Erro ao salvar escalação: ${err?.message || err}`);
+      setSalvandoFeedback(null);
+      setAvisoEnviarLista(`Erro ao salvar escalação: ${err?.message || err}`);
     }
   };
 
@@ -849,12 +891,22 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     setPosicaoAberta(null);
     setBusca('');
     setSalvandoFeedback(null);
+    setAvisoEnviarLista(null);
+    setTemAlteracaoNaoSalva(false);
+    setSalvamentoConfirmadoLocal(false);
+    setModalConfirmarEnvioAberto(false);
     setAvisosRepetirEscalacao([]);
     setModalConfirmarRepetirAberto(false);
     setJogoAtivoId('');
     onSelecionarJogoId?.(undefined);
     onVoltarParaAgenda?.();
   };
+
+  const jogoPossuiEscalacaoSalva = Boolean(
+    jogoAtivo?.escalacao && Object.keys(jogoAtivo.escalacao).length > 0
+  );
+  const escalacaoSalvaParaEnvio =
+    (jogoPossuiEscalacaoSalva || salvamentoConfirmadoLocal) && !temAlteracaoNaoSalva;
 
   // Contagem de escalados
   const totalConvocados = Object.keys(escalacaoMap).length;
@@ -940,6 +992,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
 
     setFormacao(formacaoOrigem);
     setEscalacaoMap(escalacaoFinal);
+    marcarEscalacaoAlterada();
     setAvisosRepetirEscalacao(indisponiveis);
     setModalConfirmarRepetirAberto(false);
     setSalvandoFeedback(
@@ -955,6 +1008,115 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
       return;
     }
     aplicarUltimaEscalacao();
+  };
+
+  // Lista de atletas escalados em ordem alfabética A-Z pelo apelido
+  const atletasEscaladosOrdenados = useMemo(() => {
+    const selecionados = atletas.filter((a) => Boolean(escalacaoMap[a.id]));
+    return [...selecionados].sort((a, b) => {
+      const apelidoA = (a.apelido || a.nome || '').trim();
+      const apelidoB = (b.apelido || b.nome || '').trim();
+      const cmp = apelidoA.localeCompare(apelidoB, 'pt-BR', { sensitivity: 'base' });
+      if (cmp !== 0) return cmp;
+      return (a.nome || '').localeCompare(b.nome || '', 'pt-BR', { sensitivity: 'base' });
+    });
+  }, [atletas, escalacaoMap]);
+
+  // Dados dinâmicos do jogo atual + mensagem pronta para WhatsApp (única constante: PIX_CLUBE)
+  const dadosEnvioLista = useMemo(() => {
+    if (!jogoAtivo) return null;
+
+    const campeonato = (jogoAtivo.tipo || '').trim();
+    const fase = (jogoAtivo.fase || '').trim();
+    const timeCasa = (jogoAtivo.timeCasa || '').trim();
+    const adversario = (jogoAtivo.adversario || '').replace(/^vs\.?\s+/i, '').trim();
+    const confronto =
+      timeCasa && adversario
+        ? `${timeCasa} X ${adversario}`
+        : adversario
+        ? `vs ${adversario}`
+        : timeCasa;
+    const categoria = (jogoAtivo.categoria || '').trim();
+    const dataFmt = formatarDataExibicao(jogoAtivo.dataJogo);
+    const diaSemana = obterDiaSemanaPtBr(jogoAtivo.dataJogo);
+    const horaInicio = (jogoAtivo.hora || '').trim();
+    const horaChegada = calcularHoraChegada(horaInicio);
+    const local = (jogoAtivo.local || '').trim();
+
+    const taxaNum =
+      jogoAtivo.taxaArbitragem !== undefined && !isNaN(Number(jogoAtivo.taxaArbitragem))
+        ? Number(jogoAtivo.taxaArbitragem)
+        : 0;
+    const taxaNumeroStr = taxaNum.toLocaleString('pt-BR', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    const taxaMensagemStr = `R$ ${taxaNumeroStr}`;
+    const uniforme = (jogoAtivo.uniforme || '').trim();
+
+    const linhas: string[] = [];
+    if (campeonato) linhas.push(campeonato);
+    if (fase) linhas.push(`${fase}🏆`);
+    if (confronto) linhas.push(confronto);
+    if (categoria) linhas.push(categoria);
+    if (dataFmt) linhas.push(diaSemana ? `${dataFmt} - ${diaSemana}` : dataFmt);
+    if (horaInicio) linhas.push(`INÍCIO ${horaInicio}`);
+    if (horaChegada) linhas.push(`CHEGADA ${horaChegada}`);
+    if (local) linhas.push(local);
+    linhas.push(`TAXA DE ARBITRAGEM ${taxaMensagemStr}`);
+    linhas.push(`(PIX ${PIX_CLUBE})`);
+    if (uniforme) linhas.push(`UNIFORME ${uniforme}`);
+    linhas.push('RELAÇÃO DE ATLETAS');
+    linhas.push('');
+
+    atletasEscaladosOrdenados.forEach((atl, idx) => {
+      const apelidoExibicao = (atl.apelido || atl.nome || '').trim();
+      const esc = escalacaoMap[atl.id];
+      const ehGoleiro =
+        isPosicaoGoleiro(atl.posicao, esc?.posicaoSlot) ||
+        isPosicaoGoleiro(esc?.posicaoJogo);
+      linhas.push(`${idx + 1} - ${apelidoExibicao}${ehGoleiro ? ' (GK)' : ''}`);
+    });
+
+    const mensagem = linhas.join('\n');
+    const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(mensagem)}`;
+
+    return {
+      quantidadeAtletas: atletasEscaladosOrdenados.length,
+      confronto: confronto || 'Jogo',
+      categoria: categoria || '-',
+      dataFmt: dataFmt || '-',
+      horaInicio: horaInicio || '-',
+      local: local || '-',
+      taxaNumeroStr,
+      mensagem,
+      whatsappUrl,
+    };
+  }, [jogoAtivo, atletasEscaladosOrdenados, escalacaoMap]);
+
+  const handleClicarEnviarLista = () => {
+    if (!escalacaoSalvaParaEnvio) {
+      setAvisoEnviarLista('Salve a escalação primeiro para enviar a lista.');
+      setTimeout(() => setAvisoEnviarLista(null), 4500);
+      return;
+    }
+    if (atletasEscaladosOrdenados.length === 0) {
+      setAvisoEnviarLista('Adicione pelo menos 1 atleta na escalação antes de enviar a lista.');
+      setTimeout(() => setAvisoEnviarLista(null), 4500);
+      return;
+    }
+    setAvisoEnviarLista(null);
+    setCopiadoListaFeedback(false);
+    setModalConfirmarEnvioAberto(true);
+  };
+
+  const handleCopiarMensagemLista = async () => {
+    if (!dadosEnvioLista?.mensagem) return;
+    try {
+      await navigator.clipboard.writeText(dadosEnvioLista.mensagem);
+      setCopiadoListaFeedback(true);
+      setTimeout(() => setCopiadoListaFeedback(false), 2500);
+    } catch {}
   };
 
   // Atletas elegíveis para convocação e substituição no modal: apenas mesma categoria ou inferior
@@ -1138,48 +1300,76 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
         </div>
       </div>
 
-      {/* 2. LINHA DE BOTÕES NO TOPO: [← Voltar] [Salvar Escalação do Jogo] [Estratégia de Jogo] [Súmula] */}
-      <div className="flex items-center gap-2 w-full flex-wrap">
-        <button
-          type="button"
-          onClick={handleVoltarParaJogos}
-          className="min-h-[42px] px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition flex items-center gap-1.5 cursor-pointer shrink-0 shadow-2xs active:scale-95"
-          title="Zerar seleção e voltar para a Agenda de Jogos"
-        >
-          <span>← Voltar</span>
-        </button>
+      {/* 2. BOTÕES NO TOPO: Linha 1 [← Voltar] [Salvar Escalação] | Linha 2 [Estratégia] [Súmula] [Enviar Lista] */}
+      <div className="flex flex-col gap-2 w-full">
+        <div className="flex items-center gap-2 w-full flex-wrap">
+          <button
+            type="button"
+            onClick={handleVoltarParaJogos}
+            className="min-h-[42px] px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition flex items-center gap-1.5 cursor-pointer shrink-0 shadow-2xs active:scale-95"
+            title="Zerar seleção e voltar para a Agenda de Jogos"
+          >
+            <span>← Voltar</span>
+          </button>
 
-        <button
-          type="button"
-          data-tour="escalacao-btn-salvar"
-          onClick={handleSalvarEscalacao}
-          style={{ backgroundColor: '#2563eb' }}
-          className="min-h-[42px] flex-1 min-w-[210px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm md:text-base font-black text-white hover:bg-blue-700 active:scale-98 rounded-xl shadow-md transition-all cursor-pointer whitespace-nowrap"
-        >
-          <Save className="w-4 h-4 text-amber-300 shrink-0" />
-          <span>Salvar Escalação do Jogo ({totalConvocados} convocados)</span>
-        </button>
+          <button
+            type="button"
+            data-tour="escalacao-btn-salvar"
+            onClick={handleSalvarEscalacao}
+            style={{ backgroundColor: '#2563eb' }}
+            className="min-h-[42px] flex-1 min-w-[210px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm md:text-base font-black text-white hover:bg-blue-700 active:scale-98 rounded-xl shadow-md transition-all cursor-pointer whitespace-nowrap"
+          >
+            <Save className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>Salvar Escalação do Jogo ({totalConvocados} convocados)</span>
+          </button>
+        </div>
 
-        <button
-          type="button"
-          onClick={() => setModalEstrategiaAberto(true)}
-          style={{ backgroundColor: '#059669', color: '#ffffff' }}
-          className="px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black text-white hover:opacity-95 active:scale-98 transition flex items-center gap-1.5 cursor-pointer shadow-sm shrink-0"
-          title="Visualizar Estratégia de Jogo e Campinho da Comissão Técnica"
-        >
-          <Shield className="w-4 h-4 text-white shrink-0" />
-          <span>Estratégia de Jogo</span>
-        </button>
+        <div className="flex items-center gap-2 w-full flex-wrap">
+          <button
+            type="button"
+            onClick={() => setModalEstrategiaAberto(true)}
+            style={{ backgroundColor: '#059669', color: '#ffffff' }}
+            className="px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black text-white hover:opacity-95 active:scale-98 transition flex items-center gap-1.5 cursor-pointer shadow-sm shrink-0"
+            title="Visualizar Estratégia de Jogo e Campinho da Comissão Técnica"
+          >
+            <Shield className="w-4 h-4 text-white shrink-0" />
+            <span>Estratégia de Jogo</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setModalSumulaAberto(true)}
-          className="px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black text-slate-900 bg-amber-400 hover:bg-amber-300 active:scale-98 transition flex items-center gap-1.5 cursor-pointer shadow-sm shrink-0 border border-amber-300"
-          title="Visualizar e Imprimir Súmula Oficial para Arbitragem"
-        >
-          <FileText className="w-4 h-4 text-slate-950 shrink-0" />
-          <span>Súmula</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setModalSumulaAberto(true)}
+            className="px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black text-slate-900 bg-amber-400 hover:bg-amber-300 active:scale-98 transition flex items-center gap-1.5 cursor-pointer shadow-sm shrink-0 border border-amber-300"
+            title="Visualizar e Imprimir Súmula Oficial para Arbitragem"
+          >
+            <FileText className="w-4 h-4 text-slate-950 shrink-0" />
+            <span>Súmula</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleClicarEnviarLista}
+            aria-disabled={!escalacaoSalvaParaEnvio}
+            style={
+              escalacaoSalvaParaEnvio
+                ? { backgroundColor: '#ea580c', color: '#ffffff' }
+                : undefined
+            }
+            className={`px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black transition flex items-center gap-1.5 shadow-sm shrink-0 ${
+              escalacaoSalvaParaEnvio
+                ? 'text-white hover:opacity-95 active:scale-98 cursor-pointer border border-orange-700'
+                : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300 dark:border-slate-700 opacity-75 cursor-not-allowed'
+            }`}
+            title={
+              escalacaoSalvaParaEnvio
+                ? 'Enviar relação de atletas e dados do jogo pelo WhatsApp'
+                : 'Salve a escalação primeiro para habilitar o envio da lista'
+            }
+          >
+            <Send className="w-4 h-4 shrink-0" />
+            <span>Enviar Lista</span>
+          </button>
+        </div>
       </div>
 
       {/* Feedback de salvamento / cópia */}
@@ -1187,6 +1377,24 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
         <div className="p-2.5 text-xs text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-800 rounded-xl flex items-center gap-2 animate-in fade-in">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           <span className="font-bold">{salvandoFeedback}</span>
+        </div>
+      )}
+
+      {/* Aviso se tentar Enviar Lista sem salvar a escalação primeiro */}
+      {avisoEnviarLista && (
+        <div className="p-2.5 sm:p-3 text-xs sm:text-sm text-rose-900 dark:text-rose-200 bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 rounded-xl flex items-center justify-between gap-2 animate-in fade-in">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+            <span className="font-bold">{avisoEnviarLista}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAvisoEnviarLista(null)}
+            className="p-1 text-rose-700 hover:text-rose-950 dark:text-rose-300 dark:hover:text-white rounded-lg cursor-pointer shrink-0"
+            title="Fechar aviso"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
@@ -2145,6 +2353,95 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
               >
                 Substituir Escalação
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE CONFIRMAÇÃO - ENVIAR LISTA WHATSAPP */}
+      {modalConfirmarEnvioAberto && dadosEnvioLista && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white dark:bg-slate-900 w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <Send className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900 dark:text-white leading-tight">
+                    Confirmar Envio da Lista
+                  </h3>
+                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+                    WhatsApp · {dadosEnvioLista.quantidadeAtletas} atleta(s)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalConfirmarEnvioAberto(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg cursor-pointer"
+                aria-label="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-3 overflow-y-auto">
+              <p className="text-sm font-bold text-slate-800 dark:text-slate-100 leading-relaxed">
+                Você tem {dadosEnvioLista.quantidadeAtletas} jogadores escalados para{' '}
+                {dadosEnvioLista.confronto} - {dadosEnvioLista.categoria} -{' '}
+                {dadosEnvioLista.dataFmt} - {dadosEnvioLista.horaInicio} -{' '}
+                {dadosEnvioLista.local} - Taxa: R$ {dadosEnvioLista.taxaNumeroStr}. Deseja enviar?
+              </p>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 p-3">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Prévia da mensagem
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopiarMensagemLista}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer"
+                  >
+                    {copiadoListaFeedback ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Copiado</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copiar</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <pre className="text-xs font-mono text-slate-700 dark:text-slate-200 whitespace-pre-wrap break-words leading-relaxed max-h-56 overflow-y-auto">
+                  {dadosEnvioLista.mensagem}
+                </pre>
+              </div>
+            </div>
+
+            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setModalConfirmarEnvioAberto(false)}
+                className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition cursor-pointer"
+              >
+                CANCELAR
+              </button>
+              <a
+                href={dadosEnvioLista.whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setModalConfirmarEnvioAberto(false)}
+                style={{ backgroundColor: '#25D366', color: '#ffffff' }}
+                className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black text-white hover:opacity-95 transition shadow-sm inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Send className="w-4 h-4 shrink-0" />
+                <span>SIM, ENVIAR LISTA</span>
+              </a>
             </div>
           </div>
         </div>

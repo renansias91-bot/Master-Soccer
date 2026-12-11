@@ -28,6 +28,7 @@ import {
   DebitoInscricaoAtleta,
   DebitoTaxaJogoAtleta,
   RegistroFinanceiroAtleta,
+  LancamentoArbitragemJogo,
   JogoAgenda,
   TesteFisicoAtleta,
   ModeloTesteFisico,
@@ -314,6 +315,9 @@ export default function App() {
   const [registrosFinanceiros, setRegistrosFinanceiros] = useState<
     Record<string, RegistroFinanceiroAtleta>
   >(() => storageService.getRegistrosFinanceiros());
+  const [lancamentosArbitragem, setLancamentosArbitragem] = useState<LancamentoArbitragemJogo[]>(
+    () => storageService.getLancamentosArbitragem()
+  );
   const [financeiroDesbloqueado, setFinanceiroDesbloqueado] = useState(false);
   const [hashSenhaFinanceiro, setHashSenhaFinanceiro] = useState<string | null>(() =>
     getHashSenhaFinanceiroLocal()
@@ -414,6 +418,12 @@ export default function App() {
       }
     );
 
+    // 2B. Lançamentos de Arbitragem por Jogo (Financeiro)
+    const unsubArbitragem = firebaseService.observarLancamentosArbitragem((novosLancs) => {
+      setLancamentosArbitragem(novosLancs);
+      storageService.salvarLancamentosArbitragem(novosLancs);
+    });
+
     // 3. Jogos da Agenda
     const unsubJogos = firebaseService.observarJogos((novosJogos) => {
       if (novosJogos && novosJogos.length > 0) {
@@ -503,6 +513,7 @@ export default function App() {
       unsubCategorias();
       unsubDados();
       unsubFinanceiro();
+      unsubArbitragem();
       unsubJogos();
       unsubTestes();
       unsubModelosTestes();
@@ -1338,6 +1349,44 @@ export default function App() {
       limparDebitosPendentesDeJogo(jogo.id, naoEscaladosIds, true, true, jogosAtualizados);
     }
 
+    // 3B. Lançamento automático da Taxa de Arbitragem no Financeiro vinculado ao jogo_id
+    const valorArbitragem =
+      jogo.taxaArbitragem !== undefined && !isNaN(Number(jogo.taxaArbitragem))
+        ? Math.max(0, Number(jogo.taxaArbitragem))
+        : 0;
+    const lancamentoExistente = storageService
+      .getLancamentosArbitragem()
+      .find((l) => l.jogoId === jogo.id);
+
+    if (valorArbitragem > 0) {
+      const novoLancamento: LancamentoArbitragemJogo = {
+        id: lancamentoExistente?.id || `arb-${jogo.id}`,
+        jogoId: jogo.id,
+        competicaoNome: (jogo.tipo || '').trim() || 'Jogo',
+        fase: (jogo.fase || '').trim(),
+        categoria: jogo.categoria,
+        timeCasa: (jogo.timeCasa || '').trim(),
+        adversario: (jogo.adversario || '').trim(),
+        dataJogo: formatarDataExibicao(jogo.dataJogo),
+        hora: jogo.hora || '',
+        local: (jogo.local || '').trim(),
+        valor: valorArbitragem,
+        pago: Boolean(lancamentoExistente?.pago),
+        criadoEm: lancamentoExistente?.criadoEm || new Date().toISOString(),
+        atualizadoEm: new Date().toISOString(),
+        ...(lancamentoExistente?.pagoEm ? { pagoEm: lancamentoExistente.pagoEm } : {}),
+      };
+      const atualizadosArb = storageService.salvarLancamentoArbitragem(novoLancamento);
+      setLancamentosArbitragem(atualizadosArb);
+      firebaseService.salvarLancamentoArbitragem(novoLancamento).catch((err) => {
+        console.warn('Lançamento de arbitragem salvo localmente (offline):', err);
+      });
+    } else if (lancamentoExistente && !lancamentoExistente.pago) {
+      const atualizadosArb = storageService.excluirLancamentoArbitragemPorJogoId(jogo.id);
+      setLancamentosArbitragem(atualizadosArb);
+      firebaseService.excluirLancamentoArbitragem(jogo.id).catch(() => {});
+    }
+
     try {
       await firebaseService.salvarJogo(jogo);
       exibirToast('Jogo salvo na agenda com sucesso!');
@@ -1446,6 +1495,9 @@ export default function App() {
         setJogos(jogosRestantes);
         setAvaliacoes(storageService.getAvaliacoes());
         limparDebitosPendentesDeJogo(itemParaExcluir.id, undefined, true, true, jogosRestantes);
+        const arbRestantes = storageService.excluirLancamentoArbitragemPorJogoId(itemParaExcluir.id);
+        setLancamentosArbitragem(arbRestantes);
+        firebaseService.excluirLancamentoArbitragem(itemParaExcluir.id).catch(() => {});
         if (jogoExcluido?.tipo) {
           limparCompeticaoOrfaSemTaxa(jogoExcluido.tipo, jogosRestantes);
         }
@@ -2304,12 +2356,21 @@ export default function App() {
                 categorias={categorias}
                 competicoes={competicoes}
                 registrosFinanceiros={registrosFinanceiros}
+                lancamentosArbitragem={lancamentosArbitragem}
                 onAtualizarCompeticoes={(novas) => setCompeticoes(novas)}
                 onAtualizarRegistro={(novoReg) =>
                   setRegistrosFinanceiros((prev) => ({
                     ...prev,
                     [novoReg.atletaId]: novoReg,
                   }))
+                }
+                onAtualizarLancamentoArbitragem={(novoLanc) =>
+                  setLancamentosArbitragem((prev) => {
+                    const idx = prev.findIndex((l) => l.jogoId === novoLanc.jogoId);
+                    return idx >= 0
+                      ? prev.map((l, i) => (i === idx ? novoLanc : l))
+                      : [novoLanc, ...prev];
+                  })
                 }
                 onExibirToast={exibirToast}
                 onAbrirAlterarSenha={() => setIsAlterarSenhaFinanceiroOpen(true)}

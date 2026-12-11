@@ -133,3 +133,64 @@ export function ordenarJogosAgenda<T extends { realizado?: boolean; dataJogo: st
     return valB - valA;
   });
 }
+
+const DIAS_SEMANA_PT_BR = [
+  'DOMINGO',
+  'SEGUNDA-FEIRA',
+  'TERÇA-FEIRA',
+  'QUARTA-FEIRA',
+  'QUINTA-FEIRA',
+  'SEXTA-FEIRA',
+  'SÁBADO',
+];
+
+/**
+ * Retorna o dia da semana em português (em maiúsculas, ex: SÁBADO, DOMINGO)
+ * a partir de DD/MM/AAAA ou YYYY-MM-DD, sem erro de fuso horário.
+ */
+export function obterDiaSemanaPtBr(dataStr?: string): string {
+  if (!dataStr) return '';
+  const trimmed = dataStr.trim();
+
+  let dia = 0;
+  let mes = 0;
+  let ano = 0;
+
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(trimmed)) {
+    const partes = trimmed.split('/');
+    dia = parseInt(partes[0], 10);
+    mes = parseInt(partes[1], 10);
+    ano = parseInt(partes[2], 10);
+  } else if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+    const apenasData = trimmed.split('T')[0];
+    const partes = apenasData.split('-');
+    ano = parseInt(partes[0], 10);
+    mes = parseInt(partes[1], 10);
+    dia = parseInt(partes[2], 10);
+  } else {
+    return '';
+  }
+
+  if (!ano || mes < 1 || mes > 12 || dia < 1 || dia > 31) return '';
+  const dt = new Date(Date.UTC(ano, mes - 1, dia, 12, 0, 0));
+  if (isNaN(dt.getTime())) return '';
+  return DIAS_SEMANA_PT_BR[dt.getUTCDay()] || '';
+}
+
+/**
+ * Calcula automaticamente a hora de chegada (horaInicio - 1 hora) no formato HH:MM.
+ */
+export function calcularHoraChegada(horaInicio?: string): string {
+  if (!horaInicio) return '';
+  const match = horaInicio.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return '';
+  const h = parseInt(match[1], 10);
+  const m = parseInt(match[2], 10);
+  if (isNaN(h) || isNaN(m) || h < 0 || h > 23 || m < 0 || m > 59) return '';
+
+  const totalMin = (h * 60 + m - 60 + 1440) % 1440;
+  const hChegada = Math.floor(totalMin / 60);
+  const mChegada = totalMin % 60;
+  return `${String(hChegada).padStart(2, '0')}:${String(mChegada).padStart(2, '0')}`;
+}
+

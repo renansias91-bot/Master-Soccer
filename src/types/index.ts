@@ -178,11 +178,15 @@ export type TipoJogo = 'Amistoso' | 'Campeonato' | 'Torneio' | string;
 export interface JogoAgenda {
   id: string;
   adversario: string; // ex: "vs Brescia" ou "Brescia"
+  timeCasa?: string; // ex: "Master Soccer"
+  fase?: string; // ex: "Fase de Grupos", "Semifinal", "Final"
   dataJogo: string; // YYYY-MM-DD ou DD/MM/AAAA
   hora?: string; // ex: "09:00"
   categoria: CategoriaBase;
   local?: string; // ex: "CT Ninho do Galo", "Campo 1"
   tipo: TipoJogo; // Amistoso, Campeonato, Torneio, Copa, etc. (livre para digitar)
+  taxaArbitragem?: number; // Taxa de arbitragem da partida em R$
+  uniforme?: string; // ex: "Azul", "Branco"
   placar?: string; // ex: "2 x 1"
   realizado?: boolean; // true se o jogo já aconteceu
   observacoesGerais?: string;
@@ -330,6 +334,24 @@ export interface ResumoFinanceiroAtleta {
   competicoesTotalCount: number; // ex: 4
   totalPago: number; // R$ soma
   totalDevendo: number; // R$ pendente
+}
+
+export interface LancamentoArbitragemJogo {
+  id: string; // `arb-${jogoId}`
+  jogoId: string;
+  competicaoNome: string;
+  fase?: string;
+  categoria: string;
+  timeCasa?: string;
+  adversario: string;
+  dataJogo: string;
+  hora?: string;
+  local?: string;
+  valor: number;
+  pago: boolean;
+  criadoEm: string;
+  atualizadoEm?: string;
+  pagoEm?: string;
 }
 
 export interface Trofeu {
