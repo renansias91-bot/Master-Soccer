@@ -175,6 +175,13 @@ export const isPosicaoGoleiro = (posicao?: string, slot?: string): boolean => {
 
 export type TipoJogo = 'Amistoso' | 'Campeonato' | 'Torneio' | string;
 
+export interface UniformeJogoConfig {
+  todasAsBlusas: boolean;
+  camisas: ('azul' | 'branca')[];
+  shorts: ('azul' | 'branco' | 'preto')[];
+  meioes: ('azul' | 'branco' | 'preto')[];
+}
+
 export interface JogoAgenda {
   id: string;
   adversario: string; // ex: "vs Brescia" ou "Brescia"
@@ -186,7 +193,8 @@ export interface JogoAgenda {
   local?: string; // ex: "CT Ninho do Galo", "Campo 1"
   tipo: TipoJogo; // Amistoso, Campeonato, Torneio, Copa, etc. (livre para digitar)
   taxaArbitragem?: number; // Taxa de arbitragem da partida em R$
-  uniforme?: string; // ex: "Azul", "Branco"
+  uniforme?: string; // ex: "LEVAR CAMISA AZUL, SHORT PRETO, MEIÃO BRANCO"
+  uniformeConfig?: UniformeJogoConfig;
   placar?: string; // ex: "2 x 1"
   realizado?: boolean; // true se o jogo já aconteceu
   observacoesGerais?: string;

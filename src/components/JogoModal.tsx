@@ -133,6 +133,10 @@ export const JogoModal: React.FC<JogoModalProps> = ({
       tipo: tipo.trim(),
       ...(taxaValor !== undefined ? { taxaArbitragem: taxaValor } : {}),
       uniforme: uniforme.trim(),
+      ...(jogoEditando?.uniformeConfig &&
+      uniforme.trim() === (jogoEditando?.uniforme || '').trim()
+        ? { uniformeConfig: jogoEditando.uniformeConfig }
+        : {}),
       placar: jogoEditando?.placar,
       realizado: Boolean(jogoEditando?.realizado),
       observacoesGerais: jogoEditando?.observacoesGerais,

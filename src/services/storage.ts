@@ -31,6 +31,7 @@ const STORAGE_KEY_TESTES_FISICOS = 'mastersoccer_testes_fisicos_v2';
 const STORAGE_KEY_MODELOS_TESTES_FISICOS = 'mastersoccer_modelos_testes_fisicos_v1';
 const STORAGE_KEY_TROFEUS = 'mastersoccer_trofeus_v2';
 const STORAGE_KEY_PENEIRAS = 'mastersoccer_peneiras_v1';
+const STORAGE_KEY_TEMPORADA_ATUAL = 'mastersoccer_temporada_atual_v1';
 
 export const TROFEUS_PADRAO: Trofeu[] = [
   { id: 1, campeonato: 'Liga Nacional 2024', categoria: 'Sub-20', resultado: 'campeao' },
@@ -1048,6 +1049,27 @@ export const storageService = {
     this.salvarPeneiras(lista);
   },
 
+  // ==========================================
+  // TEMPORADA ATUAL DO CLUBE (PADRÃO 2026)
+  // ==========================================
+  getTemporadaAtual(): number {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_TEMPORADA_ATUAL);
+      if (raw) {
+        const parsed = parseInt(raw, 10);
+        if (!isNaN(parsed) && parsed >= 2020 && parsed <= 2100) {
+          return parsed;
+        }
+      }
+    } catch {}
+    return 2026;
+  },
+
+  salvarTemporadaAtual(ano: number): void {
+    const anoValido = !isNaN(ano) && ano >= 2020 && ano <= 2100 ? Math.round(ano) : 2026;
+    localStorage.setItem(STORAGE_KEY_TEMPORADA_ATUAL, String(anoValido));
+  },
+
   // Reset para dados de fábrica
   restaurarDadosFabrica(): void {
     localStorage.removeItem(STORAGE_KEY_ATLETAS);
@@ -1061,6 +1083,7 @@ export const storageService = {
     localStorage.removeItem(STORAGE_KEY_TESTES_FISICOS);
     localStorage.removeItem(STORAGE_KEY_TROFEUS);
     localStorage.removeItem(STORAGE_KEY_PENEIRAS);
+    localStorage.removeItem(STORAGE_KEY_TEMPORADA_ATUAL);
     this.salvarAtletas(ATLETAS_INICIAIS);
     this.salvarAvaliacoes(AVALIACOES_INICIAIS);
     this.salvarCategorias(CATEGORIAS_PADRAO);
@@ -1068,5 +1091,6 @@ export const storageService = {
     this.salvarJogosAgenda(JOGOS_AGENDA_PADRAO);
     this.salvarTestesFisicos(TESTES_FISICOS_PADRAO);
     this.salvarTrofeus(TROFEUS_PADRAO);
+    this.salvarTemporadaAtual(2026);
   },
 };

@@ -271,6 +271,9 @@ export default function App() {
     storageService.getPeneiras()
   );
   const [categorias, setCategorias] = useState<string[]>(() => storageService.getCategorias());
+  const [temporadaAtual, setTemporadaAtual] = useState<number>(() =>
+    storageService.getTemporadaAtual()
+  );
 
   // Navegação: Sempre inicia no PAINEL ao abrir o aplicativo
   const [abaAtiva, setAbaAtiva] = useState<AbaNavegacao>('painel');
@@ -373,6 +376,11 @@ export default function App() {
       storageService.salvarCategorias(novasCategorias);
     });
 
+    const unsubTemporada = firebaseService.observarTemporadaAtual((novoAno) => {
+      setTemporadaAtual(novoAno);
+      storageService.salvarTemporadaAtual(novoAno);
+    });
+
     if (isRotaCadastroPublico) {
       firebaseService
         .buscarCategorias()
@@ -386,6 +394,7 @@ export default function App() {
 
       return () => {
         unsubCategorias();
+        unsubTemporada();
       };
     }
 
@@ -468,7 +477,7 @@ export default function App() {
           salvarHashSenhaFinanceiroLocal(hashInicial);
         }
 
-        // Sincroniza ou semeia categorias oficiais no Firestore
+        // Sincroniza ou semeia categorias oficiais e temporada atual no Firestore
         const categoriasServidor = await firebaseService.buscarCategoriasServidor();
         if (categoriasServidor === null) {
           const catsLocais = storageService.getCategorias();
@@ -476,6 +485,15 @@ export default function App() {
         } else if (Array.isArray(categoriasServidor) && categoriasServidor.length > 0) {
           setCategorias(categoriasServidor);
           storageService.salvarCategorias(categoriasServidor);
+        }
+
+        const temporadaServidor = await firebaseService.buscarTemporadaAtualServidor().catch(() => undefined);
+        if (temporadaServidor === null) {
+          const tempLocal = storageService.getTemporadaAtual();
+          await firebaseService.salvarTemporadaAtual(tempLocal).catch(() => {});
+        } else if (typeof temporadaServidor === 'number') {
+          setTemporadaAtual(temporadaServidor);
+          storageService.salvarTemporadaAtual(temporadaServidor);
         }
 
         const modelosServidor = await firebaseService.buscarModelosTestesFisicosServidor().catch(() => undefined);
@@ -511,6 +529,7 @@ export default function App() {
 
     return () => {
       unsubCategorias();
+      unsubTemporada();
       unsubDados();
       unsubFinanceiro();
       unsubArbitragem();
@@ -521,6 +540,17 @@ export default function App() {
       unsubSenhaFinanceiro();
     };
   }, [isRotaCadastroPublico]);
+
+  const handleSalvarTemporadaAtual = async (novoAno: number) => {
+    const anoValido = !isNaN(novoAno) && novoAno >= 2020 && novoAno <= 2100 ? Math.round(novoAno) : 2026;
+    setTemporadaAtual(anoValido);
+    storageService.salvarTemporadaAtual(anoValido);
+    try {
+      await firebaseService.salvarTemporadaAtual(anoValido);
+    } catch (err) {
+      console.warn('Temporada atual salva localmente (offline):', err);
+    }
+  };
 
   const exibirToast = (msg: string) => {
     setToastMensagem(msg);
@@ -2323,6 +2353,8 @@ export default function App() {
               setJogoSelecionadoParaEscalacaoId(undefined);
               mudarAbaComMemoriaScroll('jogo');
             }}
+            temporadaAtual={temporadaAtual}
+            onSalvarTemporadaAtual={handleSalvarTemporadaAtual}
             tourPassoId={tourPassoId}
           />
         </div>
@@ -2573,6 +2605,8 @@ export default function App() {
         categorias={categorias}
         atletas={atletas}
         jogos={jogos}
+        temporadaAtual={temporadaAtual}
+        onSalvarTemporadaAtual={handleSalvarTemporadaAtual}
         onSalvarCategorias={async (novas) => {
           storageService.salvarCategorias(novas);
           setCategorias(novas);

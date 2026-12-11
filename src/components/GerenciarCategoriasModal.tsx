@@ -21,6 +21,8 @@ interface GerenciarCategoriasModalProps {
   categorias: string[];
   atletas: Atleta[];
   jogos: JogoAgenda[];
+  temporadaAtual: number;
+  onSalvarTemporadaAtual: (ano: number) => Promise<void> | void;
   onSalvarCategorias: (categorias: string[]) => Promise<void> | void;
   onRenomearCategoria: (antiga: string, nova: string, manterAntigaVazia?: boolean) => Promise<void>;
   onViradaDeAno: (plano: { origem: string; destino: string; qtdAtletas: number }[]) => Promise<void>;
@@ -65,6 +67,8 @@ export const GerenciarCategoriasModal: React.FC<GerenciarCategoriasModalProps> =
   onClose,
   categorias,
   atletas,
+  temporadaAtual,
+  onSalvarTemporadaAtual,
   onSalvarCategorias,
   onRenomearCategoria,
   onViradaDeAno,
@@ -164,6 +168,16 @@ export const GerenciarCategoriasModal: React.FC<GerenciarCategoriasModalProps> =
     });
     return catsOrdenadasCresc[0];
   }, [categorias]);
+
+  const resumoAnoBaseCategorias = useMemo(() => {
+    return [...categorias]
+      .filter((c) => extrairNumeroCategoria(c) < 999)
+      .sort((a, b) => extrairNumeroCategoria(a) - extrairNumeroCategoria(b))
+      .map((c) => ({
+        cat: c,
+        anoBase: temporadaAtual - extrairNumeroCategoria(c),
+      }));
+  }, [categorias, temporadaAtual]);
 
   if (!isOpen) return null;
 
@@ -295,6 +309,7 @@ export const GerenciarCategoriasModal: React.FC<GerenciarCategoriasModalProps> =
     try {
       setSalvando(true);
       await onViradaDeAno(planoVirada);
+      await onSalvarTemporadaAtual(temporadaAtual + 1);
       setIsViradaModalOpen(false);
       onClose();
     } catch (err: any) {
@@ -358,24 +373,60 @@ export const GerenciarCategoriasModal: React.FC<GerenciarCategoriasModalProps> =
           )}
 
           {/* ========================================================= */}
-          {/* BOTÃO NO TOPO: VIRADA DE ANO (SUBIR TODOS 1 CATEGORIA) */}
+          {/* TEMPORADA ATUAL + VIRADA DE ANO (SUBIR TODOS 1 CATEGORIA) */}
           {/* ========================================================= */}
-          <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-50 to-emerald-50 dark:from-amber-950/30 dark:to-emerald-950/30 border-2 border-amber-300 dark:border-amber-700/80 shadow-xs space-y-2">
-            <div className="flex items-center justify-between gap-2">
+          <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-50 to-emerald-50 dark:from-amber-950/30 dark:to-emerald-950/30 border-2 border-amber-300 dark:border-amber-700/80 shadow-xs space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2">
                 <span className="text-lg">📅</span>
                 <span className="font-black text-slate-900 dark:text-white text-xs sm:text-sm">
-                  Virada de Temporada
+                  Temporada & Virada de Ano
                 </span>
               </div>
-              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-600 text-white shadow-2xs">
-                {totalAtletasVirada} atletas na base
-              </span>
+              <div className="flex items-center gap-1.5">
+                <label
+                  htmlFor="select-temporada-categorias"
+                  className="text-[11px] font-extrabold text-slate-700 dark:text-slate-200"
+                >
+                  Temporada:
+                </label>
+                <select
+                  id="select-temporada-categorias"
+                  value={temporadaAtual}
+                  onChange={async (e) => {
+                    const novoAno = parseInt(e.target.value, 10);
+                    if (!isNaN(novoAno)) {
+                      await onSalvarTemporadaAtual(novoAno);
+                      mostrarSucesso(`Temporada atual definida para ${novoAno}.`);
+                    }
+                  }}
+                  className="h-8 px-2.5 rounded-lg text-xs font-black bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-amber-400 dark:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-500 cursor-pointer"
+                >
+                  {[2025, 2026, 2027, 2028, 2029, 2030].map((ano) => (
+                    <option key={ano} value={ano}>
+                      {ano}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
+
+            {resumoAnoBaseCategorias.length > 0 && (
+              <div className="px-2.5 py-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-amber-200/80 dark:border-amber-800/60 text-[11px] font-bold text-slate-700 dark:text-slate-200 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="text-slate-500 dark:text-slate-400 font-extrabold uppercase text-[10px]">
+                  Ano base ({temporadaAtual}):
+                </span>
+                {resumoAnoBaseCategorias.map((item) => (
+                  <span key={item.cat}>
+                    {item.cat}: <strong className="text-slate-900 dark:text-white">{item.anoBase}</strong>
+                  </span>
+                ))}
+              </div>
+            )}
 
             <p className="text-[11px] text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
               Promove todos os atletas 1 categoria (SUB-15 ➔ SUB-16, SUB-16 ➔ SUB-17, SUB-17 ➔ SUB-20)
-              sem perder histórico, fotos ou notas.
+              e avança a temporada sem perder histórico, fotos ou notas.
             </p>
 
             <button

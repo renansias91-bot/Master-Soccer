@@ -23,6 +23,8 @@ import {
   RotateCcw,
   Send,
   Copy,
+  Shirt,
+  Share2,
 } from 'lucide-react';
 import {
   Atleta,
@@ -30,6 +32,7 @@ import {
   JogoAgenda,
   POSICOES_JOGO,
   AtletaEscalado,
+  UniformeJogoConfig,
   isPosicaoGoleiro,
 } from '../types';
 import { storageService } from '../services/storage';
@@ -39,7 +42,7 @@ import {
   obterDiaSemanaPtBr,
   calcularHoraChegada,
 } from '../utils/dateUtils';
-import { PIX_CLUBE } from '../constants/clubeConfig';
+import { PIX_CLUBE, TEMPORADA_ATUAL_PADRAO } from '../constants/clubeConfig';
 import { obterIniciaisApelido } from '../utils/apelidoUtils';
 import {
   SlotPosicaoCampinho,
@@ -52,6 +55,12 @@ import {
   remapearEscalacaoParaFormacao,
 } from '../utils/formacoesUtils';
 import { ModalSumulaArbitragem, ModalEstrategiaJogo } from './DocumentosJogoModals';
+import {
+  CamisaPaduanoSvg,
+  ShortPaduanoSvg,
+  MeiaoPaduanoSvg,
+  gerarImagemKitUniformeFile,
+} from './UniformePaduanoKit';
 
 export { FORMACOES_CAMPINHO, BLOQUINHOS_FORMACAO, normalizarSlotId };
 export type { SlotPosicaoCampinho };
@@ -70,7 +79,105 @@ interface PlantelViewProps {
   jogoSelecionadoId?: string;
   onSelecionarJogoId?: (id: string | undefined) => void;
   onVoltarParaAgenda?: () => void;
+  temporadaAtual?: number;
+  onSalvarTemporadaAtual?: (ano: number) => Promise<void> | void;
   tourPassoId?: string | null;
+}
+
+const TEXTO_TODOS_UNIFORMES = 'LEVAR TODOS OS UNIFORMES';
+
+const UNIFORME_CONFIG_VAZIO: UniformeJogoConfig = {
+  todasAsBlusas: false,
+  camisas: [],
+  shorts: [],
+  meioes: [],
+};
+
+function formatarCoresUniformePt(cores: string[]): string {
+  if (cores.length === 0) return '';
+  if (cores.length === 1) return cores[0];
+  if (cores.length === 2) return `${cores[0]} E ${cores[1]}`;
+  return `${cores.slice(0, -1).join(', ')} E ${cores[cores.length - 1]}`;
+}
+
+function gerarTextoUniforme(cfg: UniformeJogoConfig): string {
+  if (cfg.todasAsBlusas) {
+    return TEXTO_TODOS_UNIFORMES;
+  }
+
+  const partes: string[] = [];
+
+  if (cfg.camisas.length > 0) {
+    const nomesCamisas = cfg.camisas.map((c) => (c === 'azul' ? 'AZUL' : 'BRANCA'));
+    partes.push(`CAMISA ${formatarCoresUniformePt(nomesCamisas)}`);
+  }
+
+  if (cfg.shorts.length > 0) {
+    const nomesShorts = cfg.shorts.map((s) =>
+      s === 'azul' ? 'AZUL' : s === 'branco' ? 'BRANCO' : 'PRETO'
+    );
+    partes.push(`SHORT ${formatarCoresUniformePt(nomesShorts)}`);
+  }
+
+  if (cfg.meioes.length > 0) {
+    const nomesMeioes = cfg.meioes.map((m) =>
+      m === 'azul' ? 'AZUL' : m === 'branco' ? 'BRANCO' : 'PRETO'
+    );
+    partes.push(`MEIÃO ${formatarCoresUniformePt(nomesMeioes)}`);
+  }
+
+  if (partes.length === 0) return '';
+  return `LEVAR ${partes.join(', ')}`;
+}
+
+function parseUniformeParaConfig(jogo?: JogoAgenda | null): UniformeJogoConfig {
+  if (!jogo) return { ...UNIFORME_CONFIG_VAZIO };
+  if (jogo.uniformeConfig) {
+    if (jogo.uniformeConfig.todasAsBlusas) {
+      return { todasAsBlusas: true, camisas: [], shorts: [], meioes: [] };
+    }
+    return {
+      todasAsBlusas: false,
+      camisas: Array.isArray(jogo.uniformeConfig.camisas)
+        ? [...jogo.uniformeConfig.camisas]
+        : [],
+      shorts: Array.isArray(jogo.uniformeConfig.shorts) ? [...jogo.uniformeConfig.shorts] : [],
+      meioes: Array.isArray(jogo.uniformeConfig.meioes) ? [...jogo.uniformeConfig.meioes] : [],
+    };
+  }
+
+  const txt = (jogo.uniforme || '')
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (!txt) return { ...UNIFORME_CONFIG_VAZIO };
+  if (txt.includes('TODOS OS UNIFORMES') || txt.includes('TODAS AS BLUSAS')) {
+    return { todasAsBlusas: true, camisas: [], shorts: [], meioes: [] };
+  }
+
+  const camisas: ('azul' | 'branca')[] = [];
+  const shorts: ('azul' | 'branco' | 'preto')[] = [];
+  const meioes: ('azul' | 'branco' | 'preto')[] = [];
+
+  const blocoCamisa = txt.match(/CAMISA[^,]*/)?.[0] || '';
+  const blocoShort = txt.match(/SHORT[^,]*/)?.[0] || '';
+  const blocoMeiao = txt.match(/MEI[AO]+[^,]*/)?.[0] || '';
+
+  if (blocoCamisa.includes('AZUL') || (!blocoCamisa && txt === 'AZUL')) camisas.push('azul');
+  if (blocoCamisa.includes('BRANC') || (!blocoCamisa && txt.startsWith('BRANC'))) {
+    camisas.push('branca');
+  }
+
+  if (blocoShort.includes('AZUL')) shorts.push('azul');
+  if (blocoShort.includes('BRANC')) shorts.push('branco');
+  if (blocoShort.includes('PRET')) shorts.push('preto');
+
+  if (blocoMeiao.includes('AZUL')) meioes.push('azul');
+  if (blocoMeiao.includes('BRANC')) meioes.push('branco');
+  if (blocoMeiao.includes('PRET')) meioes.push('preto');
+
+  return { todasAsBlusas: false, camisas, shorts, meioes };
 }
 
 
@@ -398,8 +505,11 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
   jogoSelecionadoId,
   onSelecionarJogoId,
   onVoltarParaAgenda,
+  temporadaAtual,
+  onSalvarTemporadaAtual,
   tourPassoId,
 }) => {
+  const temporadaVigencia = temporadaAtual || TEMPORADA_ATUAL_PADRAO;
   const [busca, setBusca] = useState('');
   const [filtroCategoriaLista, setFiltroCategoriaLista] = useState<string>(() => {
     try {
@@ -440,7 +550,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
   const [avisosRepetirEscalacao, setAvisosRepetirEscalacao] = useState<string[]>([]);
   const [modalConfirmarRepetirAberto, setModalConfirmarRepetirAberto] = useState(false);
 
-  // Estados para Modais de Súmula Oficial, Estratégia de Jogo e Enviar Lista
+  // Estados para Modais de Súmula Oficial, Estratégia de Jogo e Enviar Lista (com Definir Uniforme embutido)
   const [modalSumulaAberto, setModalSumulaAberto] = useState(false);
   const [modalEstrategiaAberto, setModalEstrategiaAberto] = useState(false);
   const [temAlteracaoNaoSalva, setTemAlteracaoNaoSalva] = useState(false);
@@ -448,6 +558,10 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
   const [avisoEnviarLista, setAvisoEnviarLista] = useState<string | null>(null);
   const [modalConfirmarEnvioAberto, setModalConfirmarEnvioAberto] = useState(false);
   const [copiadoListaFeedback, setCopiadoListaFeedback] = useState(false);
+  const [uniformeRascunho, setUniformeRascunho] = useState<UniformeJogoConfig>({
+    ...UNIFORME_CONFIG_VAZIO,
+  });
+  const [compartilhandoKitFeedback, setCompartilhandoKitFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -1052,7 +1166,9 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
       maximumFractionDigits: 2,
     });
     const taxaMensagemStr = `R$ ${taxaNumeroStr}`;
-    const uniforme = (jogoAtivo.uniforme || '').trim();
+    const uniforme = modalConfirmarEnvioAberto
+      ? gerarTextoUniforme(uniformeRascunho)
+      : (jogoAtivo.uniforme || '').trim();
 
     const linhas: string[] = [];
     if (campeonato) linhas.push(campeonato);
@@ -1069,13 +1185,54 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     linhas.push('RELAÇÃO DE ATLETAS');
     linhas.push('');
 
+    const numCategoriaJogo = extrairNumeroCategoria(categoria);
+    const anoBaseCategoria = numCategoriaJogo < 999 ? temporadaVigencia - numCategoriaJogo : null;
+    const catJogoNorm = categoria.toUpperCase().replace(/[\s-]+/g, '');
+
+    const extrairAnoNascimento4Digitos = (dataNasc?: string): number | null => {
+      if (!dataNasc) return null;
+      const txt = dataNasc.trim();
+      const isoMatch = txt.match(/^(\d{4})-\d{2}-\d{2}/);
+      if (isoMatch) {
+        const y = parseInt(isoMatch[1], 10);
+        return !isNaN(y) ? y : null;
+      }
+      const brMatch = txt.match(/^\d{2}\/\d{2}\/(\d{4})/);
+      if (brMatch) {
+        const y = parseInt(brMatch[1], 10);
+        return !isNaN(y) ? y : null;
+      }
+      const genMatch = txt.match(/\b((?:19|20)\d{2})\b/);
+      if (genMatch) {
+        const y = parseInt(genMatch[1], 10);
+        return !isNaN(y) ? y : null;
+      }
+      return null;
+    };
+
     atletasEscaladosOrdenados.forEach((atl, idx) => {
       const apelidoExibicao = (atl.apelido || atl.nome || '').trim();
       const esc = escalacaoMap[atl.id];
       const ehGoleiro =
         isPosicaoGoleiro(atl.posicao, esc?.posicaoSlot) ||
         isPosicaoGoleiro(esc?.posicaoJogo);
-      linhas.push(`${idx + 1} - ${apelidoExibicao}${ehGoleiro ? ' (GK)' : ''}`);
+      const anoNascimentoAtleta = extrairAnoNascimento4Digitos(atl.dataNascimento);
+
+      let mostrarAnoCurto = false;
+      if (anoBaseCategoria !== null && anoNascimentoAtleta !== null) {
+        mostrarAnoCurto = anoNascimentoAtleta !== anoBaseCategoria;
+      } else if (anoNascimentoAtleta !== null && catJogoNorm) {
+        const catAtletaNorm = (atl.categoria || '').trim().toUpperCase().replace(/[\s-]+/g, '');
+        mostrarAnoCurto = catAtletaNorm !== catJogoNorm;
+      }
+
+      const anoCurto =
+        mostrarAnoCurto && anoNascimentoAtleta !== null
+          ? String(anoNascimentoAtleta % 100).padStart(2, '0')
+          : '';
+      const tagGk = ehGoleiro ? ' (GK)' : '';
+      const tagAno = anoCurto ? ` (${anoCurto})` : '';
+      linhas.push(`${idx + 1} - ${apelidoExibicao}${tagGk}${tagAno}`);
     });
 
     const mensagem = linhas.join('\n');
@@ -1092,7 +1249,14 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
       mensagem,
       whatsappUrl,
     };
-  }, [jogoAtivo, atletasEscaladosOrdenados, escalacaoMap]);
+  }, [
+    jogoAtivo,
+    atletasEscaladosOrdenados,
+    escalacaoMap,
+    temporadaVigencia,
+    modalConfirmarEnvioAberto,
+    uniformeRascunho,
+  ]);
 
   const handleClicarEnviarLista = () => {
     if (!escalacaoSalvaParaEnvio) {
@@ -1107,6 +1271,8 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
     }
     setAvisoEnviarLista(null);
     setCopiadoListaFeedback(false);
+    setCompartilhandoKitFeedback(null);
+    setUniformeRascunho(parseUniformeParaConfig(jogoAtivo));
     setModalConfirmarEnvioAberto(true);
   };
 
@@ -1117,6 +1283,140 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
       setCopiadoListaFeedback(true);
       setTimeout(() => setCopiadoListaFeedback(false), 2500);
     } catch {}
+  };
+
+  const handleToggleCamisaUniforme = (cor: 'azul' | 'branca') => {
+    setUniformeRascunho((prev) => {
+      const jaMarcada = prev.camisas.includes(cor);
+      if (jaMarcada) {
+        return {
+          ...prev,
+          todasAsBlusas: false,
+          camisas: prev.camisas.filter((c) => c !== cor),
+        };
+      }
+
+      const novasCamisas = [...prev.camisas, cor];
+      const corKit: 'azul' | 'branco' = cor === 'azul' ? 'azul' : 'branco';
+      const outraCorKit: 'azul' | 'branco' = cor === 'azul' ? 'branco' : 'azul';
+
+      // Kit completo com 1 clique ao marcar a primeira camisa (permite trocar shorts e meiões depois)
+      const semCamisaAntes = prev.camisas.length === 0;
+      const estavaNoKitOposto =
+        prev.shorts.length === 1 &&
+        prev.shorts[0] === outraCorKit &&
+        prev.meioes.length === 1 &&
+        prev.meioes[0] === outraCorKit;
+
+      if (semCamisaAntes || estavaNoKitOposto) {
+        return {
+          todasAsBlusas: false,
+          camisas: novasCamisas,
+          shorts: [corKit],
+          meioes: [corKit],
+        };
+      }
+
+      return {
+        ...prev,
+        todasAsBlusas: false,
+        camisas: novasCamisas,
+      };
+    });
+  };
+
+  const handleToggleShortUniforme = (cor: 'azul' | 'branco' | 'preto') => {
+    setUniformeRascunho((prev) => {
+      const jaMarcado = prev.shorts.includes(cor);
+      return {
+        ...prev,
+        todasAsBlusas: false,
+        shorts: jaMarcado ? prev.shorts.filter((s) => s !== cor) : [...prev.shorts, cor],
+      };
+    });
+  };
+
+  const handleToggleMeiaoUniforme = (cor: 'azul' | 'branco' | 'preto') => {
+    setUniformeRascunho((prev) => {
+      const jaMarcado = prev.meioes.includes(cor);
+      return {
+        ...prev,
+        todasAsBlusas: false,
+        meioes: jaMarcado ? prev.meioes.filter((m) => m !== cor) : [...prev.meioes, cor],
+      };
+    });
+  };
+
+  const handleToggleTodosUniformes = () => {
+    setUniformeRascunho((prev) => {
+      const ativar = !prev.todasAsBlusas;
+      if (ativar) {
+        return {
+          todasAsBlusas: true,
+          camisas: [],
+          shorts: [],
+          meioes: [],
+        };
+      }
+      return {
+        ...prev,
+        todasAsBlusas: false,
+      };
+    });
+  };
+
+  const handleCompartilharOuBaixarKit = async () => {
+    if (!dadosEnvioLista || uniformeRascunho.todasAsBlusas) return;
+    try {
+      const file = await gerarImagemKitUniformeFile(
+        uniformeRascunho,
+        `${dadosEnvioLista.confronto} · ${dadosEnvioLista.categoria}`
+      );
+      if (!file) return;
+
+      const nav = navigator as Navigator & {
+        canShare?: (data?: ShareData) => boolean;
+      };
+
+      if (nav.share && nav.canShare?.({ files: [file] })) {
+        await nav.share({
+          files: [file],
+          title: `Uniforme — ${dadosEnvioLista.confronto}`,
+          text: dadosEnvioLista.mensagem,
+        });
+        setCompartilhandoKitFeedback('✓ Kit compartilhado com sucesso!');
+      } else {
+        const url = URL.createObjectURL(file);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'uniforme-paduano.png';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setCompartilhandoKitFeedback('✓ Imagem do kit baixada! Anexe no WhatsApp junto com a lista.');
+      }
+      setTimeout(() => setCompartilhandoKitFeedback(null), 4000);
+    } catch {
+      setCompartilhandoKitFeedback('Não foi possível gerar a imagem do kit.');
+      setTimeout(() => setCompartilhandoKitFeedback(null), 3500);
+    }
+  };
+
+  const handleConfirmarEnvioSalvarUniforme = () => {
+    if (jogoAtivo) {
+      const textoUniforme = gerarTextoUniforme(uniformeRascunho);
+      const configLimpa: UniformeJogoConfig = uniformeRascunho.todasAsBlusas
+        ? { todasAsBlusas: true, camisas: [], shorts: [], meioes: [] }
+        : uniformeRascunho;
+      const jogoAtualizado: JogoAgenda = {
+        ...jogoAtivo,
+        uniforme: textoUniforme,
+        uniformeConfig: configLimpa,
+      };
+      Promise.resolve(onSalvarJogo(jogoAtualizado)).catch(() => {});
+    }
+    setModalConfirmarEnvioAberto(false);
   };
 
   // Atletas elegíveis para convocação e substituição no modal: apenas mesma categoria ou inferior
@@ -1285,19 +1585,56 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2 flex-wrap text-xs sm:text-[13px] font-semibold text-slate-600 dark:text-slate-300">
-          <span className="font-mono text-slate-800 dark:text-slate-200">
-            📅 {formatarDataExibicao(jogoAtivo.dataJogo)}{jogoAtivo.hora ? ` às ${jogoAtivo.hora}` : ''}
-          </span>
-          {jogoAtivo.local && (
-            <>
-              <span className="text-slate-400">·</span>
-              <span className="text-slate-600 dark:text-slate-400">
-                📍 {jogoAtivo.local}
+        <div className="flex items-center justify-between gap-2 flex-wrap text-xs sm:text-[13px] font-semibold text-slate-600 dark:text-slate-300">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="font-mono text-slate-800 dark:text-slate-200">
+              📅 {formatarDataExibicao(jogoAtivo.dataJogo)}{jogoAtivo.hora ? ` às ${jogoAtivo.hora}` : ''}
+            </span>
+            {jogoAtivo.local && (
+              <>
+                <span className="text-slate-400">·</span>
+                <span className="text-slate-600 dark:text-slate-400">
+                  📍 {jogoAtivo.local}
+                </span>
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-200">
+            <label htmlFor="escalacao-temporada-select" className="text-slate-500 dark:text-slate-400">
+              Temporada:
+            </label>
+            <select
+              id="escalacao-temporada-select"
+              value={temporadaVigencia}
+              onChange={(e) => {
+                const novoAno = parseInt(e.target.value, 10);
+                if (!isNaN(novoAno)) {
+                  onSalvarTemporadaAtual?.(novoAno);
+                }
+              }}
+              className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-black text-slate-900 dark:text-white text-xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              {[2025, 2026, 2027, 2028, 2029, 2030].map((ano) => (
+                <option key={ano} value={ano}>
+                  {ano}
+                </option>
+              ))}
+            </select>
+            {extrairNumeroCategoria(jogoAtivo.categoria || '') < 999 && (
+              <span className="text-[11px] font-extrabold text-blue-700 dark:text-blue-300">
+                (Base {temporadaVigencia - extrairNumeroCategoria(jogoAtivo.categoria || '')})
               </span>
-            </>
-          )}
+            )}
+          </div>
         </div>
+
+        {jogoAtivo.uniforme && (
+          <div className="text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 pt-0.5">
+            👕 <span className="text-slate-500 dark:text-slate-400">Uniforme:</span>{' '}
+            {jogoAtivo.uniforme}
+          </div>
+        )}
       </div>
 
       {/* 2. BOTÕES NO TOPO: Linha 1 [← Voltar] [Salvar Escalação] | Linha 2 [Estratégia] [Súmula] [Enviar Lista] */}
@@ -1352,12 +1689,12 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
             aria-disabled={!escalacaoSalvaParaEnvio}
             style={
               escalacaoSalvaParaEnvio
-                ? { backgroundColor: '#ea580c', color: '#ffffff' }
+                ? { backgroundColor: '#7EC8FF', color: '#082f49' }
                 : undefined
             }
             className={`px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black transition flex items-center gap-1.5 shadow-sm shrink-0 ${
               escalacaoSalvaParaEnvio
-                ? 'text-white hover:opacity-95 active:scale-98 cursor-pointer border border-orange-700'
+                ? 'hover:opacity-95 active:scale-98 cursor-pointer border border-sky-400'
                 : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300 dark:border-slate-700 opacity-75 cursor-not-allowed'
             }`}
             title={
@@ -2358,10 +2695,10 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
         </div>
       )}
 
-      {/* MODAL DE CONFIRMAÇÃO - ENVIAR LISTA WHATSAPP */}
+      {/* MODAL DE CONFIRMAÇÃO - ENVIAR LISTA WHATSAPP + DEFINIR UNIFORME */}
       {modalConfirmarEnvioAberto && dadosEnvioLista && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-slate-900 w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150">
+          <div className="bg-white dark:bg-slate-900 w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
             <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
@@ -2386,13 +2723,305 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
               </button>
             </div>
 
-            <div className="p-4 sm:p-5 space-y-3 overflow-y-auto">
+            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
               <p className="text-sm font-bold text-slate-800 dark:text-slate-100 leading-relaxed">
                 Você tem {dadosEnvioLista.quantidadeAtletas} jogadores escalados para{' '}
                 {dadosEnvioLista.confronto} - {dadosEnvioLista.categoria} -{' '}
                 {dadosEnvioLista.dataFmt} - {dadosEnvioLista.horaInicio} -{' '}
-                {dadosEnvioLista.local} - Taxa: R$ {dadosEnvioLista.taxaNumeroStr}. Deseja enviar?
+                {dadosEnvioLista.local} - Taxa: R$ {dadosEnvioLista.taxaNumeroStr}. Escolha o
+                uniforme e confirme o envio:
               </p>
+
+              {/* SEÇÃO DEFINIR UNIFORME DENTRO DO MODAL */}
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-3.5 sm:p-4 space-y-4">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+                      <Shirt className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs sm:text-sm font-black uppercase tracking-wide text-slate-900 dark:text-white">
+                        Definir Uniforme — Paduano EC
+                      </h4>
+                      <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        Marque a camisa para selecionar o kit ou personalize cada peça
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setUniformeRascunho({ ...UNIFORME_CONFIG_VAZIO })}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer"
+                  >
+                    Limpar Uniforme
+                  </button>
+                </div>
+
+                {/* OPÇÃO TODOS OS UNIFORMES */}
+                <button
+                  type="button"
+                  onClick={handleToggleTodosUniformes}
+                  className={`w-full p-3 rounded-xl border-2 text-left transition flex items-start gap-3 cursor-pointer ${
+                    uniformeRascunho.todasAsBlusas
+                      ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-500 shadow-sm'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-amber-400'
+                  }`}
+                >
+                  <div
+                    className={`mt-0.5 w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 ${
+                      uniformeRascunho.todasAsBlusas
+                        ? 'bg-amber-500 border-amber-600 text-white'
+                        : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600'
+                    }`}
+                  >
+                    {uniformeRascunho.todasAsBlusas && <Check className="w-3.5 h-3.5" />}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">
+                      TODOS OS UNIFORMES
+                    </div>
+                    <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5">
+                      Não seleciona nenhum kit específico e envia na lista:{' '}
+                      <span className="font-extrabold text-slate-900 dark:text-white">
+                        {TEXTO_TODOS_UNIFORMES}
+                      </span>
+                    </p>
+                  </div>
+                </button>
+
+                {/* CAMISAS (SÓ FRENTE) */}
+                <div
+                  className={`space-y-2 transition-opacity ${
+                    uniformeRascunho.todasAsBlusas ? 'opacity-40 pointer-events-none' : ''
+                  }`}
+                >
+                  <h5 className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Camisas (somente frente) — pode marcar mais de uma
+                  </h5>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {(
+                      [
+                        {
+                          id: 'azul',
+                          titulo: 'Camisa Azul',
+                          desc: 'Azul com faixa branca no peito',
+                        },
+                        {
+                          id: 'branca',
+                          titulo: 'Camisa Branca',
+                          desc: 'Branca com detalhes azuis nas mangas',
+                        },
+                      ] as const
+                    ).map((camisa) => {
+                      const ativa = uniformeRascunho.camisas.includes(camisa.id);
+                      return (
+                        <button
+                          key={camisa.id}
+                          type="button"
+                          onClick={() => handleToggleCamisaUniforme(camisa.id)}
+                          className={`p-3 rounded-xl border-2 transition flex flex-col items-center gap-2 cursor-pointer ${
+                            ativa
+                              ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-600 shadow-sm'
+                              : 'bg-white dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 hover:border-blue-400'
+                          }`}
+                        >
+                          <div className="w-full flex items-center justify-between gap-2">
+                            <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">
+                              {camisa.titulo}
+                            </span>
+                            <span
+                              className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                                ativa
+                                  ? 'bg-blue-600 border-blue-600 text-white'
+                                  : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600'
+                              }`}
+                            >
+                              {ativa && <Check className="w-3 h-3" />}
+                            </span>
+                          </div>
+                          <div className="py-1 flex items-center justify-center">
+                            <CamisaPaduanoSvg cor={camisa.id} className="w-24 h-24 drop-shadow-xs" />
+                          </div>
+                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 text-center leading-tight">
+                            {camisa.desc}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* SHORTS */}
+                <div
+                  className={`space-y-2 transition-opacity ${
+                    uniformeRascunho.todasAsBlusas ? 'opacity-40 pointer-events-none' : ''
+                  }`}
+                >
+                  <h5 className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Shorts (pode marcar mais de um)
+                  </h5>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'azul', titulo: 'Short Azul' },
+                        { id: 'branco', titulo: 'Short Branco' },
+                        { id: 'preto', titulo: 'Short Preto' },
+                      ] as const
+                    ).map((item) => {
+                      const ativo = uniformeRascunho.shorts.includes(item.id);
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleToggleShortUniforme(item.id)}
+                          className={`p-2 sm:p-2.5 rounded-xl border-2 transition flex flex-col items-center gap-1 cursor-pointer ${
+                            ativo
+                              ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-600 shadow-xs'
+                              : 'bg-white dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 hover:border-blue-400'
+                          }`}
+                        >
+                          <div className="w-full flex items-center justify-end">
+                            <span
+                              className={`w-4 h-4 rounded border flex items-center justify-center ${
+                                ativo
+                                  ? 'bg-blue-600 border-blue-600 text-white'
+                                  : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600'
+                              }`}
+                            >
+                              {ativo && <Check className="w-3 h-3" />}
+                            </span>
+                          </div>
+                          <ShortPaduanoSvg cor={item.id} className="w-11 h-10" />
+                          <span className="text-[11px] sm:text-xs font-black text-slate-900 dark:text-white leading-tight">
+                            {item.titulo}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* MEIÕES */}
+                <div
+                  className={`space-y-2 transition-opacity ${
+                    uniformeRascunho.todasAsBlusas ? 'opacity-40 pointer-events-none' : ''
+                  }`}
+                >
+                  <h5 className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Meiões (pode marcar mais de um)
+                  </h5>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'azul', titulo: 'Meião Azul' },
+                        { id: 'branco', titulo: 'Meião Branco' },
+                        { id: 'preto', titulo: 'Meião Preto' },
+                      ] as const
+                    ).map((item) => {
+                      const ativo = uniformeRascunho.meioes.includes(item.id);
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleToggleMeiaoUniforme(item.id)}
+                          className={`p-2 sm:p-2.5 rounded-xl border-2 transition flex flex-col items-center gap-1 cursor-pointer ${
+                            ativo
+                              ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-600 shadow-xs'
+                              : 'bg-white dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 hover:border-blue-400'
+                          }`}
+                        >
+                          <div className="w-full flex items-center justify-end">
+                            <span
+                              className={`w-4 h-4 rounded border flex items-center justify-center ${
+                                ativo
+                                  ? 'bg-blue-600 border-blue-600 text-white'
+                                  : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600'
+                              }`}
+                            >
+                              {ativo && <Check className="w-3 h-3" />}
+                            </span>
+                          </div>
+                          <MeiaoPaduanoSvg cor={item.id} className="w-11 h-10" />
+                          <span className="text-[11px] sm:text-xs font-black text-slate-900 dark:text-white leading-tight">
+                            {item.titulo}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* DESENHO DO KIT SELECIONADO (OCULTO QUANDO TODOS OS UNIFORMES ESTIVER MARCADO) */}
+                {!uniformeRascunho.todasAsBlusas &&
+                  uniformeRascunho.camisas.length +
+                    uniformeRascunho.shorts.length +
+                    uniformeRascunho.meioes.length >
+                    0 && (
+                    <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-[11px] font-black uppercase tracking-wide text-blue-700 dark:text-blue-300">
+                          Desenho do Kit Selecionado
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleCompartilharOuBaixarKit}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-black bg-blue-600 hover:bg-blue-700 text-white transition cursor-pointer shadow-2xs"
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                          <span>Compartilhar / Baixar Imagem do Kit</span>
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-center gap-3 flex-wrap py-1">
+                        {uniformeRascunho.camisas.map((c) => (
+                          <div
+                            key={`kit-camisa-${c}`}
+                            className="flex flex-col items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700"
+                          >
+                            <CamisaPaduanoSvg cor={c} className="w-14 h-14" />
+                            <span className="text-[10px] font-black text-slate-700 dark:text-slate-200">
+                              {c === 'azul' ? 'Camisa Azul' : 'Camisa Branca'}
+                            </span>
+                          </div>
+                        ))}
+                        {uniformeRascunho.shorts.map((s) => (
+                          <div
+                            key={`kit-short-${s}`}
+                            className="flex flex-col items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700"
+                          >
+                            <ShortPaduanoSvg cor={s} className="w-12 h-14" />
+                            <span className="text-[10px] font-black text-slate-700 dark:text-slate-200">
+                              {s === 'azul'
+                                ? 'Short Azul'
+                                : s === 'branco'
+                                ? 'Short Branco'
+                                : 'Short Preto'}
+                            </span>
+                          </div>
+                        ))}
+                        {uniformeRascunho.meioes.map((m) => (
+                          <div
+                            key={`kit-meiao-${m}`}
+                            className="flex flex-col items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700"
+                          >
+                            <MeiaoPaduanoSvg cor={m} className="w-12 h-14" />
+                            <span className="text-[10px] font-black text-slate-700 dark:text-slate-200">
+                              {m === 'azul'
+                                ? 'Meião Azul'
+                                : m === 'branco'
+                                ? 'Meião Branco'
+                                : 'Meião Preto'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      {compartilhandoKitFeedback && (
+                        <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 text-center">
+                          {compartilhandoKitFeedback}
+                        </div>
+                      )}
+                    </div>
+                  )}
+              </div>
 
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 p-3">
                 <div className="flex items-center justify-between gap-2 mb-2">
@@ -2435,7 +3064,7 @@ export const PlantelView: React.FC<PlantelViewProps> = ({
                 href={dadosEnvioLista.whatsappUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={() => setModalConfirmarEnvioAberto(false)}
+                onClick={handleConfirmarEnvioSalvarUniforme}
                 style={{ backgroundColor: '#25D366', color: '#ffffff' }}
                 className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black text-white hover:opacity-95 transition shadow-sm inline-flex items-center gap-1.5 cursor-pointer"
               >

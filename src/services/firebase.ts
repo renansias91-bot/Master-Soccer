@@ -929,6 +929,7 @@ export const firebaseService = {
         ? { taxaArbitragem: Math.max(0, Number(jogo.taxaArbitragem)) }
         : {}),
       uniforme: (jogo.uniforme || '').trim(),
+      ...(jogo.uniformeConfig ? { uniformeConfig: jogo.uniformeConfig } : {}),
       placar: jogo.placar || '',
       realizado: Boolean(jogo.realizado),
       observacoesGerais: jogo.observacoesGerais || '',
@@ -988,6 +989,7 @@ export const firebaseService = {
                 ? Number(d.taxaArbitragem)
                 : undefined,
             uniforme: d.uniforme || '',
+            uniformeConfig: d.uniformeConfig || undefined,
             placar: d.placar || '',
             realizado: Boolean(d.realizado),
             observacoesGerais: d.observacoesGerais || '',
@@ -1241,6 +1243,54 @@ export const firebaseService = {
       },
       (error) => {
         console.warn('Snapshot configuracoes/categorias offline ou pausado:', error.message);
+      }
+    );
+    return unsub;
+  },
+
+  // ==========================================
+  // TEMPORADA ATUAL DO CLUBE (configuracoes/temporada)
+  // ==========================================
+  async salvarTemporadaAtual(ano: number): Promise<void> {
+    const path = 'configuracoes/temporada';
+    const anoValido = !isNaN(ano) && ano >= 2020 && ano <= 2100 ? Math.round(ano) : 2026;
+    const payload = cleanFirestoreData({
+      temporadaAtual: anoValido,
+      atualizadoEm: new Date().toISOString(),
+    });
+
+    try {
+      await setDoc(doc(db, 'configuracoes', 'temporada'), payload, { merge: true });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  },
+
+  async buscarTemporadaAtualServidor(): Promise<number | null | undefined> {
+    try {
+      const snap = await getDocFromServer(doc(db, 'configuracoes', 'temporada'));
+      if (!snap.exists()) return null;
+      const d = snap.data();
+      const ano = Number(d?.temporadaAtual);
+      return !isNaN(ano) && ano >= 2020 && ano <= 2100 ? Math.round(ano) : null;
+    } catch {
+      return undefined;
+    }
+  },
+
+  observarTemporadaAtual(onTemporada: (ano: number) => void): () => void {
+    const unsub = onSnapshot(
+      doc(db, 'configuracoes', 'temporada'),
+      (docSnap) => {
+        if (!docSnap.exists()) return;
+        const d = docSnap.data();
+        const ano = Number(d?.temporadaAtual);
+        if (!isNaN(ano) && ano >= 2020 && ano <= 2100) {
+          onTemporada(Math.round(ano));
+        }
+      },
+      (error) => {
+        console.warn('Snapshot configuracoes/temporada offline ou pausado:', error.message);
       }
     );
     return unsub;

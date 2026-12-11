@@ -75,6 +75,7 @@
         "tipo": { "type": "string" },
         "taxaArbitragem": { "type": "number" },
         "uniforme": { "type": "string" },
+        "uniformeConfig": { "type": "object" },
         "placar": { "type": "string" },
         "realizado": { "type": "boolean" }
       },
@@ -198,6 +199,16 @@
         "pagoEm": { "type": "string" }
       },
       "required": ["id", "jogoId", "valor"]
+    },
+    "ConfiguracaoTemporada": {
+      "title": "ConfiguracaoTemporada",
+      "description": "Ano da temporada atual do clube (ex: 2026) para cálculo dinâmico de ano base por categoria",
+      "type": "object",
+      "properties": {
+        "temporadaAtual": { "type": "number" },
+        "atualizadoEm": { "type": "string" }
+      },
+      "required": ["temporadaAtual"]
     }
   },
   "firestore": {
